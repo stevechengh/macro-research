@@ -4,6 +4,7 @@ import reliability as rel
 import market_data as market
 import official_us as direct
 import official_market as om
+import source_diagnostics as sd
 ROOT=pathlib.Path(__file__).resolve().parent
 CONFIG=json.loads((ROOT/'web_config.json').read_text())
 def declared_ids(html):
@@ -14,7 +15,10 @@ def declared_ids(html):
     if not ids or len(ids)!=len(set(ids)):raise ValueError('Invalid US indicator catalog')
     if len(ids)!=len(re.findall(r"\['[A-Z0-9]+','",block.group(1))):raise ValueError('Unrecognized US indicator definition')
     return set(ids)
-ALL=declared_ids((ROOT/'index.html').read_text(encoding='utf-8')) | market.FRED_IDS
+HTML=(ROOT/'index.html').read_text(encoding='utf-8')
+ALL=declared_ids(HTML) | market.FRED_IDS
+US_FREQ=dict(re.findall(r"\['([A-Z0-9]+)','[^'\n]+','([MQWD])','(?:level|yoy)','(?:core|extra|meta)'",re.search(r"const\s+defs\s*=\s*\[(.*?)\]\.map\(",HTML,re.S).group(1)))
+US_FREQ.update({k:'D' for k in market.FRED_IDS if k not in US_FREQ})
 # FRED/third-party rights may restrict automated retrieval, software use and redistribution.
 # The operator must affirm authorization for the actual list, not merely availability of a URL.
 def approved(var, candidates):
@@ -32,7 +36,7 @@ def blocked(reason,reason_code='source_error'):return {'state':'failed','error':
 
 def safe_record(r):
     # Whitelist public fields; errors come from fixed network locations (no secrets).
-    out={k:r[k] for k in ('rows','series','source','url','fetched','attempted','state','error','symbol','month','reason_code','history_warning') if k in r}
+    out={k:r[k] for k in ('rows','series','source','url','fetched','attempted','state','error','symbol','month','reason_code','history_warning','source_diagnostics') if k in r}
     return out
 
 def months(n=13):
@@ -51,7 +55,7 @@ def build(out, collect=True):
     (out/'.nojekyll').touch()
     fred=approved('FRED_APPROVED_SERIES',CONFIG['fred_candidates']) if collect else set()
     twse=approved('TWSE_APPROVED_SYMBOLS',CONFIG['twse_candidates']) if collect else set()
-    status={};jobs=[]
+    status={};jobs=[];coverage_rows={}
     direct_results={}
     if collect:
         try: direct_results['BLS']=direct.get_bls()
@@ -106,13 +110,20 @@ def build(out, collect=True):
             dates=sorted(x[0] for x in rows if isinstance(x,(list,tuple)) and len(x)>=2 and isinstance(x[0],str))
             return {'first':dates[0] if dates else '', 'last':dates[-1] if dates else '', 'count':len(dates)}
         if 'history_warning' in r:status[path]['history_warning']=r['history_warning']
+        if 'source_diagnostics' in r:status[path]['source_diagnostics']=r['source_diagnostics']
+        if path.startswith('us/'):
+            key=path.split('/')[-1].removesuffix('.json'); rows=r.get('rows',[])
+            status[path]['series_audit']=sd.period_audit(rows,US_FREQ[key])
+            if r.get('state') in ('live','recent_cache') and rows:coverage_rows[key]=rows
         if 'rows' in r:status[path]['observation_period']=period(r['rows'])
         if 'series' in r:status[path]['series_periods']={k:period(v) for k,v in sorted(r['series'].items())}
         if path.startswith('tw/'):
             group=path.split('/')[-1].removesuffix('.json'); expected=rel.TW_SOURCES[group][3]
             present=r.get('series',{}); audit={}
             for k in expected:
-                vals=present.get(k,[]); dates=[dt.date.fromisoformat(x[0]) for x in vals]; freq='Q' if group in ('gdp','exp') else 'M'; step=3 if freq=='Q' else 1
+                vals=present.get(k,[]);
+                if r.get('state') in ('live','recent_cache') and vals:coverage_rows[k]=vals
+                dates=[dt.date.fromisoformat(x[0]) for x in vals]; freq='Q' if group in ('gdp','exp') else 'M'; step=3 if freq=='Q' else 1
                 periods=[d.year*12+d.month-1 for d in dates]; gaps=sum(max(0,(b-a)//step-1) for a,b in zip(periods,periods[1:])); valid=bool(dates) and 0 <= (dt.date.today()-dates[-1]).days <= (180 if freq=='Q' else 90)
                 # These are sanity screens, not independent confirmation of source units.
                 percent_ids={'TW_GDP','TW_CONS','TW_INV','TW_GOV_DIRECT','TW_CPI','TW_UNEMP','TW_RATE','TW_OLD_SHARE','TW_DEP_RATIO'}
@@ -141,7 +152,9 @@ def build(out, collect=True):
         elif id in direct.DEMAND_IDS:
             g=next(g for g,k in direct.DEMAND_GROUPS.items() if id==k)
             error=direct_results.get('DEMAND_'+g,{}).get('error','')
-            record(path,blocked(g+' 官方免金鑰資料未取得或欄位驗證失敗。'+(' '+error if error else ''),'demand_'+g.lower()+'_missing'))
+            r=blocked(g+' 官方免金鑰資料未取得或欄位驗證失敗。'+(' '+error if error else ''),'demand_'+g.lower()+'_missing')
+            if 'source_diagnostics' in direct_results.get('DEMAND_'+g,{}):r['source_diagnostics']=direct_results['DEMAND_'+g]['source_diagnostics']
+            record(path,r)
         elif any(id in ids for ids in om.GROUPS.values()):
             g=next(g for g,ids in om.GROUPS.items() if id in ids)
             error=direct_results.get('MARKET_'+g,{}).get('error','')
@@ -172,8 +185,13 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1g','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1h','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
     health['collection_summary']={'configured':len(status)-health['reason_counts'].get('not_approved',0),'disabled':health['reason_counts'].get('not_approved',0),'failed_configured':counts['failed']-health['reason_counts'].get('not_approved',0)}
+    health['us_series_audit']={path[3:-5]:r['series_audit'] for path,r in status.items() if path.startswith('us/')}
+    health['source_diagnostics']={path:r['source_diagnostics'] for path,r in status.items() if 'source_diagnostics' in r}
+    health['research_coverage']={name:sd.common_coverage(coverage_rows,ids,freq) for name,ids,freq in [('US_monthly_core',['CPIAUCSL','CPILFESL','PAYEMS','UNRATE','PCEC96','DSPIC96','RRSFS'],'M'),('US_quarterly_core',['GDPC1','PCECC96','GPDIC1','OPHNFB','ULCNFB'],'Q'),('TW_monthly_core',['TW_SCORE','TW_LEAD','TW_COIN','TW_IP','TW_UNEMP','TW_CPI'],'M'),('TW_structural_monthly',['TW_POP_DIRECT','TW_WORKAGE_DIRECT','TW_PROD_DIRECT','TW_HOURS_DIRECT'],'M'),('US_TW_GDP',['GDPC1','TW_GDP'],'Q')]}
+    health['source_policy_notes']={'NFCI':{'state':'not_approved','source':'https://www.chicagofed.org/research/data/nfci/current-data','reason':'Direct CSV available; public redistribution permission not confirmed.'},'USREC':{'state':'not_approved','source':'https://www.nber.org/research/data/us-business-cycle-expansions-and-contractions','reason':'NBER site terms restrict extraction and redistribution; no automatic mirror or inference of current recession status.'},'LFWA64TTUSM647S':{'state':'not_approved','source':'https://data-explorer.oecd.org/','reason':'OECD 15–64 monthly seasonally adjusted population; exact monthly series mapping not verified. General OECD reuse terms have exceptions. No substitution with age 16+.'}}
+    health['source_policy_notes']={k:v for k,v in health['source_policy_notes'].items() if status['us/'+k+'.json']['reason_code']=='not_approved'}
     save(out/'data'/'health.json',health)
     print('Snapshot:',counts, 'Approved US:',len(fred),'Market:',len(twse))
     return health

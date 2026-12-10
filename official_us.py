@@ -4,6 +4,7 @@ No silent substitution between unlike series or units.
 """
 import datetime as dt,json,os,re,urllib.request,urllib.parse
 import reliability as rel
+import source_diagnostics as sd
 BLS={'PAYEMS':'CES0000000001','UNRATE':'LNS14000000','CPIAUCSL':'CUSR0000SA0','CPILFESL':'CUSR0000SA0L1E','UEMPLT5':'LNS13008396','OPHNFB':'PRS85006093','ULCNFB':'PRS85006113','HOANBS':'PRS85006033'}
 BLS_QUARTERLY={'OPHNFB','ULCNFB','HOANBS'}
 BEA_TABLES={
@@ -129,7 +130,7 @@ BEA_FLAT={
       'Y033RX1Q020SBEA':('Y033RX','money'),'Y694RC1Q027SBEA':('Y694RC','money'),
       'CPROFIT':('A051RC','money')},
  'M':{'PCEC96':('DPCERX','money'),'PCEDGC96':('DDURRX','money'),'PCESC96':('DSERRX','money'),
-      'PCEPILFE':('DPCCRG','index'),'DSPIC96':('A067RX','money'),'PSAVERT':('A072RC','percent')}
+      'PCEPILFE':('DPCCRG','index'),'DSPIC96':('A067RX','money'),'PSAVERT':('A072RC','percent'),'POPTHM':('B230RC','population_thousands')}
 }
 BEA_FLAT_IDS={k for m in BEA_FLAT.values() for k in m}
 
@@ -167,6 +168,7 @@ def parse_bea_flat(raw,freq):
         if kind=='index' and not 40<=last<=400:continue
         if kind=='percent' and not -30<=last<=70:continue
         if kind=='money' and not 0<last<=100000:continue
+        if kind=='population_thousands' and (not 100000<=last<=500000 or any(not 50000<=v<=500000 for _,v in rows)):continue
         checked[key]=rows
     return checked
 
@@ -461,8 +463,8 @@ def _claims_form(html, today=None):
                 if t=='label':self.label=a.get('for');self.radio=None
                 if t=='input':
                     item=dict(a,label='');self.f['inputs'].append(item);self.radio=item if a.get('type','').lower()=='radio' else None
-                elif t=='select':self.sel={'name':a.get('name',''),'options':[]};self.f['selects'].append(self.sel);self.radio=None
-                elif t=='option' and self.sel is not None:self.opt={'value':a.get('value'),'text':''};self.sel['options'].append(self.opt)
+                elif t=='select':self.sel={'name':a.get('name',''),'id':a.get('id',''),'options':[]};self.f['selects'].append(self.sel);self.radio=None;self.opt=None
+                elif t=='option' and self.sel is not None:self.opt={'value':a.get('value'),'text':'','selected':'selected' in a};self.sel['options'].append(self.opt)
         def handle_data(self,s):
             if self.opt is not None:self.opt['text']+=s
             elif self.radio is not None:self.radio['label']+=' '+s
@@ -478,17 +480,33 @@ def _claims_form(html, today=None):
         def label(x):return ' '.join([x['label'],x.get('value',''),x.get('title',''),x.get('aria-label',''),f['labels'].get(x.get('id',''),'')])
         nat=[x for x in radios if re.search(r'\bnational\b',label(x),re.I) and not re.search(r'\bstate\b',label(x),re.I)]
         fmt=[x for x in radios if re.search(r'\bhtml\b',label(x),re.I) and not re.search(r'\bxml\b|spreadsheet',label(x),re.I)]
-        shapes.append(f'radios={len(radios)}, national={len(nat)}, html={len(fmt)}, selects={len(f["selects"])}')
+        shapes.append({'radios':len(radios),'national':len(nat),'html':len(fmt),'select_count':len(f["selects"])})
         if len(nat)!=1 or len(fmt)!=1:continue
-        years=[]
+        years=[]; details=[]
         for sel in f['selects']:
-            opts={o['text'].strip():o['value'] if o['value'] is not None else o['text'].strip() for o in sel['options'] if re.fullmatch(r'\d{4}',o['text'].strip())}
-            if len(opts)>5 and sel['name']:years.append((sel['name'],opts))
+            opts={}
+            for o in sel['options']:
+                text=' '.join(o['text'].split()); value=o['value']
+                # HTML option values can be the year even if the visible label is decorated.
+                m=re.fullmatch(r'(?:year\s*)?((?:19|20)\d{2})',text,re.I)
+                vm=re.fullmatch(r'((?:19|20)\d{2})',str(value or '').strip())
+                y=m[1] if m else vm[1] if vm else None
+                if m and vm and m[1]!=vm[1]:continue
+                if y:opts[y]=value if value is not None else text
+            details.append({'name':sd.label(sel['name']),'options':len(sel['options']),'year_count':len(opts),'first_year':min(opts,default=''),'last_year':max(opts,default='')})
+            if len(opts)>=2 and sel['name']:years.append((sel['name'],opts))
+        shapes[-1]={'radios':len(radios),'national':len(nat),'html':len(fmt),'selects':details}
         if len(years)!=2:continue
-        # Page order is Beginning Year then Ending Year, verified on agency form.
         start,end=years;year=(today or dt.date.today()).year
-        sy=str(max(min(map(int,start[1])),year-39));ey=str(max(y for y in map(int,end[1]) if y<=year))
-        if sy not in start[1]:continue
+        # Identify names when explicit; otherwise agency page order is beginning then ending.
+        if re.search(r'end|stop|toyear|^to$',start[0],re.I) and re.search(r'begin|start|from',end[0],re.I):start,end=end,start
+        end_options=[int(y) for y in end[1] if int(y)<=year]
+        if not end_options:continue
+        ey=str(max(end_options)); starts=[int(y) for y in start[1] if int(y)<=int(ey)]
+        if not starts:continue
+        desired=int(ey)-39
+        sy=str(min((y for y in starts if y>=desired),default=max(starts)))
+        if int(sy)>=int(ey):continue
         fields={x['name']:x.get('value','') for x in f['inputs'] if x.get('name') and x.get('type','').lower()=='hidden'}
         for x in [nat[0],fmt[0]]:
             if not x.get('name'):break
@@ -500,7 +518,7 @@ def _claims_form(html, today=None):
             url=urljoin(DOL_CLAIMS,f['attrs'].get('action') or DOL_CLAIMS)
             if urlparse(url).scheme!='https' or urlparse(url).hostname!='oui.doleta.gov':raise ValueError('Unexpected DOL form target')
             matches.append((url,f['attrs'].get('method','get').lower(),fields))
-    if len(matches)!=1:raise ValueError('DOL national HTML form not uniquely recognized; '+ '; '.join(shapes[:4]))
+    if len(matches)!=1:raise sd.StructureError('DOL national HTML form not uniquely recognized',{'format':'HTML','stage':'form','forms':shapes[:4]})
     return matches[0]
 
 
@@ -523,7 +541,7 @@ def parse_claims_html(html, minimum=52):
             if t in ('td','th') and s['c'] is not None and s['r'] is not None:s['r'].append(s['c']);s['c']=None
             elif t=='tr' and s['r'] is not None:s['rows'].append(s['r']);s['r']=None
             elif t=='table':self.tables.append(self.stack.pop()['rows'])
-    p=Tables();p.feed(html);candidates=[]
+    p=Tables();p.feed(html);candidates=[]; structures=[]
     for tab in p.tables:
         grid=[];spans={}
         for r in tab:
@@ -535,6 +553,7 @@ def parse_claims_html(html, minimum=52):
                     if height>1:spans[k]=(cells[k],height-1)
                 j+=width
             grid.append([cells.get(k,'') for k in range(max(cells,default=-1)+1)])
+        structures.append({'rows':len(grid),'headers':sd.headers(grid,4,12)})
         # Identify exact SA initial claims and week-ending columns across multirow headers.
         for i in range(min(15,len(grid))):
             for depth in (1,2,3):
@@ -554,7 +573,7 @@ def parse_claims_html(html, minimum=52):
                     if day and day.weekday()==5 and v is not None and 1000<=v<=20_000_000 and v.is_integer():obs.append((day.isoformat(),v))
                 rows=rel.valid_rows(obs)
                 if len(rows)>=minimum:candidates.append(rows)
-    if not candidates:raise ValueError('DOL SA initial claims/date columns not recognized')
+    if not candidates:raise sd.StructureError('DOL SA initial claims/date columns not recognized',{'format':'HTML','stage':'result','tables':structures[-4:]})
     best=max(candidates,key=len)
     if any(len(c)==len(best) and c!=best for c in candidates):raise ValueError('Ambiguous DOL claims series')
     # Prevent accepting a state/unadjusted table if the national report layout changes.
@@ -572,8 +591,7 @@ def _get_claims():
         with opener.open(req,timeout=35) as res:raw=res.read(rel.MAX+1)
         if len(raw)>rel.MAX:raise ValueError('DOL response limit')
         return raw.decode('utf-8-sig',errors='replace')
-    try:url,method,fields=_claims_form(request(DOL_CLAIMS))
-    except ValueError:url,method,fields=_claims_form(request(DOL_CLAIMS+'/'))
+    url,method,fields=_claims_form(request(DOL_CLAIMS))
     encoded=urlencode(fields)
     if method=='post':html=request(url,encoded.encode())
     elif method=='get':html=request(url+('&' if '?' in url else '?')+encoded)

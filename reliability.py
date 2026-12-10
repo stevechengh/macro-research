@@ -43,7 +43,7 @@ def readcache(key):
 def cached(key, loader, force=False):
     with GUARD: lock=LOCKS.setdefault(key,threading.Lock())
     with lock:
-        old=readcache(key); attempted=iso(); errs=[]
+        old=readcache(key); attempted=iso(); errs=[]; diagnostics=[]
         if old and not force:
             try:
                 if time.time()-dt.datetime.fromisoformat(old['fetched']).timestamp()<TTL:
@@ -57,8 +57,11 @@ def cached(key, loader, force=False):
                 return result
             except Exception as e:
                 errs.append(error_text(e));
+                if hasattr(e,"detail"): diagnostics.append(e.detail)
                 if i==0: time.sleep(.4)
-        return dict(old or {},state='fallback_cache' if old else 'failed',attempted=attempted,error=' | '.join(errs))
+        result=dict(old or {},state='fallback_cache' if old else 'failed',attempted=attempted,error=' | '.join(errs))
+        if diagnostics: result['source_diagnostics']=diagnostics[-2:]
+        return result
 
 def fred_rows(raw,series):
     reader=csv.reader(io.StringIO(raw.decode('utf-8-sig'))); header=next(reader,[])

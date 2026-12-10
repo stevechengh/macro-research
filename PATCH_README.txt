@@ -1,35 +1,18 @@
-Macro Research V15.1g - Source repair and history coverage
-基礎版本：已部署的 V15.1f。此包為增量 patch，保留其餘 V15.1f 檔案。
-上傳至 Repository 根目錄：publish_web.py, official_us.py, official_tw.py,
-official_market.py, test_web.py, sw.js。README 不必上傳。
-Commit: V15.1g - Fix source parsing and extend BLS history
+﻿Macro Research V15.1h — Source diagnostics and final repair
+基礎版本：已部署 V15.1g。本包為差異 Patch，保留原有免 API Key 架構。
 
-依據使用者 V15.1f health.json (2026-12-10T10:38:48.246261+00:00)
-42 live / 56 total, 6 configured failures, 8 disabled.
-1. FED delinquency: n.a. (case-insensitive) is missing, never zero. Unknown values fail.
-2. DOL: linked labels, title/aria-label, alternate trailing-slash query page,
-   form shape diagnostics; still requires national SA initial claims and Saturday dates.
-3. Taiwan payroll: explicit manufacturing aggregate prioritized over total, bilingual
-   header and numeric ROC year/month support, alternate official bulletin landing page,
-   30s structural-source timeout and per-stage diagnostic. Actual ODS still unverified.
-4. Taiwan population: up to three nonoverlapping 36-month requests, newest first;
-   validates at least 24 months per segment, checks requested window, reports partial
-   historical failures, and retains a validated resource fallback. No synthetic values.
-5. BLS: current window retained, historical requests in windows <=10 years back to
-   1970, cached separately, monthly refresh, failed attempt at most daily per window.
-   Current observations take precedence. No interpolation, no vintage data claim.
-6. health.json patch 15.1g, collection_summary (configured, disabled,
-   failed_configured), history_warning for partial/failed historical fetches.
-7. Service worker cache version 15.1g. No changes to economic classification rules,
-   ETF logic, GitHub Actions or permissions. No API key required.
+安裝：將本包內 8 個程式檔直接覆蓋至 GitHub Repository 根目錄；PATCH_README.txt 不須上傳。
+Commit: V15.1h - Source diagnostics and final repair
+部署後：https://stevechengh.github.io/macro-research/data/health.json?v=151h_01
 
-Verification performed locally: 45 Python unit tests, 8 JS test scripts, simulated
-Chromium US/TW and mobile test all pass. Synthetic fixtures only. The runtime cannot
-resolve external agency DNS; real DOL/MOI/DGBAS and BLS historical download formats
-remain unverified. FED missing-token fix directly addresses reported error, but
-live result not guaranteed. Do not interpret HTTP/download success as semantic QA.
-USREC and other 8 disabled sources retain authorization controls. No source rights
-bypass; no future-dated data; no change to vintage or historical backtest engines.
-If all six configured failures are repaired: 48/56 live; TW 27/27. Not guaranteed.
-Check deployed health.json patch, counts, reason_counts, collection_summary,
-observation_period and history_warning. Report remaining errors for next repair.
+修正與限制：
+- DOL：年份選單辨識、候選表單與輸出結構診斷。仍需線上驗證。
+- 台灣製造業生產力及工時：辨識雙語年/月表頭，不將年度平均當月資料；合併歷期月報，生產力只合併同基期。至少12個有效月份，未達24個月警告。仍需線上驗證。
+- 台灣人口：支援重複表頭與全國年齡組辨識，官方CSV優先、分段查詢備援。至少12個有效月份，未達24個月警告。不填補缺值。仍需線上驗證。
+- 美國總人口 POPTHM：BEA B230RC 月資料，千人；仍需線上驗證。
+- health.json 新增 source_diagnostics、us_series_audit、research_coverage、source_policy_notes；日期交集僅代表資料覆蓋，不代表即時歷史回測或數值正式驗收。
+- NFCI、USREC、LFWA64TTUSM647S 暫不啟用。前兩項再發布限制待確認；工作年齡人口尚未確認精確月頻季調序列。既有授權限制維持。
+- PWA 資料請求避開 HTTP 快取，仍保留離線備援。
+
+驗證目標（全部新增與修復成功、舊來源正常時）：live 49 / 56；configured 49；disabled 7；failed_configured 0；台灣27/27指標。
+實際執行：52項Python單元測試、8組JS測試、模擬靜態網頁測試全部通過。本地DNS限制，未能執行官方真實檔案下載；真實HTTPS Service Worker行為也須部署驗證。不是正式數值驗收。
