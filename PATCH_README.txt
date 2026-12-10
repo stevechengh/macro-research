@@ -1,33 +1,23 @@
-Macro Research V15.1e | Taiwan structural economic data
-======================================================
-適用原 V15.0 / V15.1a–d，累積美國資料修正。GitHub Pages 與 workflow 設定不變，不需 API Key。
+Macro Research V15.1f | Financial market and ETF research
+適用原 V15.0 / V15.1a–e，累積修正。GitHub Pages、Actions 設定不變，不需 API Key。
+將 ZIP 內除 PATCH_README.txt 外全部檔案上傳至 Repository 根目錄（不是 web/），同名覆蓋。official_market.py 為新增必需檔案；若尚未上傳 e 版，official_tw.py 也是新檔案。
+Commit: V15.1f - Keyless market data and ETF comparison
+Actions build/deploy 成功後，無痕視窗開啟 data/health.json?v=151f，確認 patch=15.1f。服務相容版號仍為 15.0。若版本未更新，請檢查部署紀錄及快取。
 
-部署：解壓後將以下 9 個檔案上傳至 repository 根目錄（不是 web/），同名覆蓋；official_tw.py 是新增檔案。PATCH_README.txt 不必上傳。
-  publish_web.py
-  official_us.py
-  official_tw.py
-  reliability.py
-  web_config.json
-  index.html
-  multi_cycle_engine.js
-  test_web.py
-  test_static_browser.py
-Commit: V15.1e - Taiwan structural data and series audit
-Actions build/deploy 成功後，用無痕視窗打開 data/health.json?v=151e，確認 patch=15.1e，首頁雲端快照也顯示 patch。服務相容版號仍為 15.0。
+本次自動擷取：
+- DCOILWTICO：EIA Cushing WTI Spot Price FOB，美元/桶，日資料。保留負油價；不以跨週缺值補值。來源 https://www.eia.gov/dnav/pet/hist/RWTCD.htm
+- DRBLACBS：Fed 全體商業銀行季調工商貸款逾期率，百分比，季資料。
+- DRCLACBS：Fed 全體商業銀行季調消費貸款逾期率，百分比，季資料。
+  來源 https://www.federalreserve.gov/releases/chargeoff/delallsa.htm
+  逾期率非沖銷率，亦非債券信用利差。
+- 兩個來源分開快取，缺資料/解析失敗時不製造替代數值。來源回退到舊快取時不作當期判斷。
+- EIA 與 Fed Board 公開資料使用政策：https://www.eia.gov/about/copyrights_reuse.php；https://www.federalreserve.gov/disclaimer.htm
 
-新增自動來源（線上待驗證）
-- tw/population.json: TW_POP_DIRECT, TW_WORKAGE_DIRECT 原始戶籍人口人數（前端計算年增率）；TW_OLD_SHARE 65歲以上占總人口百分比；TW_DEP_RATIO (0–14+65歲以上)/15–64*100。MOI 14224 官方歷史月資料查詢；排除年度、縣市、性別分列、未結束月，檢查全國量級及年齡加總。若查詢回傳版面不同或不足24月，拒絕發布。資料是戶籍人口非實際勞動力。
-- tw/productivity.json: TW_PROD_DIRECT 主計總處薪資與生產力統計月報表20，製造業受僱者按產量勞動生產力原始指數；前端算年增率。
-- tw/hours.json: TW_HOURS_DIRECT 月報表5，製造業受僱員工每人每月總工時（小時），前端算年增率。非總體工時。
-- tw/exp.json: 新增 TW_GOV_DIRECT，原本的 GDP 支出 XML 中明確標示實質年增率的政府消費，不含全部政府投資，不再換算年增率。
-- 月報動態尋找最新已結束月份的官方 ODS 表，解析嚴格，排除年度列；不使用 PDF OCR、不拼接不同基期的指數。
+金融市場與 ETF：
+- 在既有 CSV 匯入選單新增 SP500、NASDAQCOM、TAIEX 及高收益債信用利差；黃金及 ETF 含息序列保留。只能匯入自己有使用權的資料，不會上傳到 GitHub。手動來源未經獨立驗證，不替代核心總經模型的正式資料。
+- ETF 比較：逐檔輸入代號並匯入 TWD 含息、分割調整總報酬指數，CSV 表頭 date,value，日期 YYYY-MM-DD，至少兩筆正數。選擇 2–6 檔，確認口徑相同，選 30/90/365 日後比較。以共同觀測日期、同一基準100計算，不足期間/缺漏日期停止比較，不填補報價。最大回撤只用共同觀測日，可能低估完整日資料的回撤。不是官方績效或投資建議。
+- 不會自動公開 S&P 500、NASDAQ、ICE 高收益債利差、黃金、TWSE ETF 價格、NFCI 等尚未核實適用再發布許可的資料。TWSE 仍須原有授權設定。提供 NFCI、NBER 及 ETF 官方外部連結；NBER 歷史回測自動資料仍未完成。未新增 ETF 成分股/權重、費用、淨值、實際估值等自動來源。
+- 其餘尚缺來源包括人口、工作年齡人口及消費信心等；不是全部資料已完成。金融價格授權與真實模型回測須另行驗收。
 
-來源：
-https://data.gov.tw/dataset/14224
-https://www.stat.gov.tw/News_Content.aspx?n=2723&s=105081
-https://data.gov.tw/dataset/6801
-
-台灣既有20項 + 新增7項 = 27個研究序列，尚非全部可用。health.json 新增 taiwan_series_audit：逐項資料頻率、預期原始單位、筆數、首末期、缺漏期數、近期觀測與已結束期別、合理範圍異常數（有限度檢查）。各資料集亦有 missing_series。這些是格式/合理性診斷，不能取代官方數值核對。有效自動來源優先於 CSV 手動備援；缺少同比基準的最新月份不再標示有效。長期比較需完整兩段資料，不足則停止分類。
-
-驗收：37項 Python unittest、8組 JS engine、Chromium 模擬靜態子路徑與手機雙國測試通過。測試只用合成資料。建置環境 DNS 不能連線 MOI/DGBAS，實際 CSV/ODS 格式、歷史長度、數值及授權適用情況需 GitHub 線上驗證。現有20項也尚未逐筆與原始來源核對。出口商品明細、對美出口、AI專屬需求、完整台灣產業統計不在本版完成範圍。
-如果全部 V15.1c/d 和新台灣三組來源成功，雲端快照預期45/56組（不含另外啟用市場代號），原 exp 已存在；此非保證值。台灣首頁最大27/27，有效數可能因過期或缺少同比而較低。
+測試：40 項 Python unittest、8 組 JS 測試、Chromium 雙國靜態子路徑及手機版模擬（含 ETF 比較）通過。全為合成測試，EIA/Fed 實際下載因建置環境 DNS 無法驗證，GitHub Actions 上線需核對資料欄位/日期/數值及 health.json。若前面 c/d/e 版本未實機驗證，這次一起驗證。PWA 真實 HTTPS 裝置仍待驗收。
+預期：若 a–f 所有新增來源均成功且無授權資料額外啟用，live 48/56，failed 8；實際以 health.json 為準。
