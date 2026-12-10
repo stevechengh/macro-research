@@ -1,5 +1,5 @@
 """Taiwan official keyless structural series. No forecasts or synthetic gap filling."""
-import csv, datetime as dt, io, re, urllib.parse, zipfile
+import csv, datetime as dt, io, re, urllib.parse, urllib.request, zipfile
 from html.parser import HTMLParser
 import xml.etree.ElementTree as ET
 import reliability as rel
@@ -25,19 +25,20 @@ def month(x):
     except ValueError:return None
     return d.isoformat() if d<dt.date.today().replace(day=1) and y>=1990 else None
 
-def population_url():
-    today=dt.date.today(); end=today.replace(day=1)-dt.timedelta(days=32)
-    params={'sys':220,'kind':21,'type':1,'funid':'c0110201','cycle':41,'outmode':12,'utf':1,'compmode':0,'outkind':3,'fldlst':1111,'codspc0':'0,2,3,2,6,1,9,1,12,1,15,16,','rdm':'aufy0rpU','ym':'9001','ymt':f'{end.year-1911}{end.month:02}'}
+def population_url(start=None,end=None):
+    today=dt.date.today(); end=end or (today.replace(day=1)-dt.timedelta(days=32))
+    start=start or dt.date(2001,1,1)
+    params={'sys':220,'kind':21,'type':1,'funid':'c0110201','cycle':41,'outmode':12,'utf':1,'compmode':0,'outkind':3,'fldlst':1111,'codspc0':'0,2,3,2,6,1,9,1,12,1,15,16,','rdm':'aufy0rpU','ym':f'{start.year-1911}{start.month:02}','ymt':f'{end.year-1911}{end.month:02}'}
     return POP_QUERY+'?'+urllib.parse.urlencode(params)
 
-def population_csv(raw):
+def population_csv(raw, minimum=24):
     rows=list(csv.reader(io.StringIO(rel.decode(raw)))); candidates=[]
     for i,h in enumerate(rows[:40]):
         h=[norm(x) for x in h]
         def idx(pred):
             cols=[j for j,v in enumerate(h) if pred(v)];return cols[0] if len(cols)==1 else None
-        t=idx(lambda v:v in ('年月','統計年月','統計期','年月別','時間','日期','年/月','date','statistic_yyymm','year_month'))
-        g=idx(lambda v:v in ('區域別','地區','地區別','區域','縣市別','區域名稱','site_id','region'))
+        t=idx(lambda v:v in ('年月','統計年月','統計期','統計期別','年月別','時間','時間別','日期','年/月','date','statistic_yyymm','year_month'))
+        g=idx(lambda v:v in ('區域別','地區','地區別','區域','縣市別','區域名稱','區域別_區域別','site_id','region'))
         def age(v,a):return a in v and not any(k in v for k in ('比率','百分比','比例','%','男','女'))
         a=idx(lambda v:age(v,'0至14') or age(v,'0~14') or age(v,'0-14'))
         b=idx(lambda v:age(v,'15至64') or age(v,'15~64') or age(v,'15-64'))
@@ -46,7 +47,7 @@ def population_csv(raw):
         if None in (t,g,a,b,c):continue
         out={k:[] for k in POP_IDS}
         for r in rows[i+1:]:
-            if len(r)<=max(t,g,a,b,c,p or 0) or norm(r[g]) not in ('全國','總計','全國總計','台閩地區','台閩地區總計','中華民國','全國合計'):continue
+            if len(r)<=max(t,g,a,b,c,p or 0) or norm(r[g]) not in ('全國','總計','全國總計','台閩地區','台閩地區總計','中華民國','全國合計','台灣地區及金馬地區','總計(全國)'):continue
             d=month(r[t]); vals=[number(r[j]) for j in (a,b,c)]
             if not d or any(v is None or v<0 or v!=int(v) for v in vals):continue
             young,work,old=vals; total=sum(vals)
@@ -54,7 +55,7 @@ def population_csv(raw):
             if p is not None and number(r[p])!=total:continue
             for k,v in zip(POP_IDS,(total,work,old/total*100,(young+old)/work*100)):out[k].append((d,v))
         if out[POP_IDS[0]]:candidates.append({k:rel.valid_rows(v) for k,v in out.items()})
-    if len(candidates)!=1 or len(candidates[0][POP_IDS[0]])<24:raise ValueError('MOI: expected national monthly age counts, at least 24 months')
+    if len(candidates)!=1 or len(candidates[0][POP_IDS[0]])<minimum:raise ValueError(f'MOI: expected national monthly age counts, at least {minimum} months; candidates={len(candidates)}, rows={len(rows)}')
     return candidates[0]
 
 class Links(HTMLParser):
@@ -124,9 +125,11 @@ def payroll_rows(raw,group):
     no,title,key=TABLES[group]; candidates=[]
     for rows in ods_tables(raw):
         heading=''.join(norm(v) for r in rows[:16] for v in r)
-        if norm(title) not in heading:continue
+        if norm(title) not in heading and not ('製造業' in heading and ('勞動生產力指數' if group=='productivity' else '每人每月總工時') in heading):continue
         # Only exact manufacturing aggregate header, never a subindustry or annual row.
-        cols={j for r in rows[:20] for j,v in enumerate(r) if norm(v).lower() in ('製造業','manufacturing','製造業manufacturing','製造業總計','製造業合計','製造業total','總計','總計total','total')}
+        cols={j for r in rows[:20] for j,v in enumerate(r) if norm(v).lower().strip('()（）') in ('製造業','manufacturing','製造業manufacturing','製造業(manufacturing','製造業（manufacturing','製造業總計','製造業合計','製造業total')}
+        if not cols and norm(title) in heading:
+            cols={j for r in rows[:20] for j,v in enumerate(r) if norm(v).lower() in ('總計','總計total','total','合計','合計total')}
         if len(cols)!=1:continue
         j=next(iter(cols)); vals=[]; year=None
         for r in rows:
@@ -136,27 +139,62 @@ def payroll_rows(raw,group):
                 s=norm(x).replace('民國',''); d=month(s)
                 if d:
                     year=int(d[:4]);break
-                m=re.fullmatch(r'(\d{2,4})年',s) or (re.fullmatch(r'(\d{3,4})',s) if k==0 else None)
-                if m:year=int(m[1]);continue
-                m=re.fullmatch(r'(\d{1,2})月',s) or (re.fullmatch(r'(\d{1,2})',s) if k==1 else None)
+                m=re.fullmatch(r'(\d{2,4})年',s) or (re.fullmatch(r'(\d{2,4})(?:\.0)?',s) if k==0 else None)
+                if m and (k!=0 or int(m[1])>=79):year=int(m[1]);continue
+                m=re.fullmatch(r'(\d{1,2})月',s) or (re.fullmatch(r'(\d{1,2})(?:\.0)?',s) if k==1 else None)
                 if m and year:d=month(f'{year}年{m[1]}月');break
             if not d:continue
             v=number(r[j]); limit=(10,500) if group=='productivity' else (20,350)
             if v is not None and limit[0]<=v<=limit[1]:vals.append((d,v))
         vals=rel.valid_rows(vals)
         if len(vals)>=24:candidates.append(vals)
-    if len(candidates)!=1:raise ValueError('DGBAS ODS: manufacturing monthly aggregate not uniquely recognized')
+    if len(candidates)!=1:raise ValueError(f'DGBAS ODS: manufacturing monthly aggregate not uniquely recognized; candidate sheets={len(candidates)}')
     return {key:candidates[0]}
+
+def _download(url):
+    # More generous timeout only for the slow Taiwan structural sources.
+    req=urllib.request.Request(url,headers={'User-Agent':'MacroResearch/15.1g','Accept':'*/*'})
+    with urllib.request.urlopen(req,timeout=30) as res:raw=res.read(rel.MAX+1)
+    if len(raw)>rel.MAX:raise ValueError('Response too large')
+    return raw
+
+def population_windows(today=None):
+    # Three bounded, non-overlapping 36-month windows; latest complete month minus one.
+    today=today or dt.date.today(); end=today.year*12+today.month-1-2
+    def date(i):return dt.date(i//12,i%12+1,1)
+    for i in range(3):
+        hi=end-i*36;lo=max(2001*12,hi-35)
+        if hi>=lo:yield date(lo),date(hi)
+
+def population_history(download=_download):
+    merged={k:[] for k in POP_IDS};errors=[];first_url=''
+    for start,end in population_windows():
+        url=population_url(start,end)
+        try:
+            part=population_csv(download(url),24)
+            if any(not start.isoformat()<=d<=end.isoformat() for rows in part.values() for d,_ in rows):raise ValueError('MOI returned dates outside requested window')
+            if not first_url:first_url=url
+            for k in POP_IDS:merged[k].extend(part[k])
+        except Exception as e:
+            errors.append(f'{start:%Y-%m}..{end:%Y-%m}: '+rel.error_text(e));break
+    if not merged[POP_IDS[0]]:
+        try:merged=population_csv(download(POP_RESOURCE));first_url=POP_RESOURCE
+        except Exception as e:errors.append(rel.error_text(e));raise ValueError(' | '.join(errors))
+    return {'series':{k:rel.valid_rows(v) for k,v in merged.items()},'source':'內政部 / 戶籍人口三段年齡組（全國；老年占比、扶養比自行計算；分段歷史）','url':first_url,'history_warning':' | '.join(errors)}
 
 def get(group,force=False):
     if group=='population':
-        def load():
-            url=population_url(); errors=[]
-            for u in (url,POP_RESOURCE):
-                try:return {'series':population_csv(rel.download(u)),'source':'內政部 / 戶籍人口三段年齡組（全國；老年占比、扶養比自行計算）','url':u}
-                except Exception as e:errors.append(rel.error_text(e))
-            raise ValueError(' | '.join(errors))
+        def load():return population_history(_download)
     else:
         def load():
-            page=latest_payroll(rel.download(PAYROLL_PAGE));url=table_link(rel.download(page),page,TABLES[group][0]);return {'series':payroll_rows(rel.download(url),group),'source':'主計總處 / 薪資與生產力統計月報 表'+str(TABLES[group][0]),'url':url}
+            errors=[]
+            # Use the alternate official landing page only when the first cannot be read.
+            for landing in (PAYROLL_PAGE,'https://www.stat.gov.tw/News_Content.aspx?n=3102&s=105081'):
+                try:
+                    stage='bulletin list';page=latest_payroll(_download(landing))
+                    stage='bulletin links';url=table_link(_download(page),page,TABLES[group][0])
+                    stage='ODS download';raw=_download(url)
+                    stage='ODS parse';return {'series':payroll_rows(raw,group),'source':'主計總處 / 薪資與生產力統計月報 表'+str(TABLES[group][0]),'url':url}
+                except Exception as e:errors.append(stage+': '+rel.error_text(e))
+            raise ValueError(' | '.join(errors))
     return rel.cached('TW_15e_'+group,load,force)

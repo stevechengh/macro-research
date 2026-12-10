@@ -32,7 +32,7 @@ def blocked(reason,reason_code='source_error'):return {'state':'failed','error':
 
 def safe_record(r):
     # Whitelist public fields; errors come from fixed network locations (no secrets).
-    out={k:r[k] for k in ('rows','series','source','url','fetched','attempted','state','error','symbol','month','reason_code') if k in r}
+    out={k:r[k] for k in ('rows','series','source','url','fetched','attempted','state','error','symbol','month','reason_code','history_warning') if k in r}
     return out
 
 def months(n=13):
@@ -105,6 +105,7 @@ def build(out, collect=True):
         def period(rows):
             dates=sorted(x[0] for x in rows if isinstance(x,(list,tuple)) and len(x)>=2 and isinstance(x[0],str))
             return {'first':dates[0] if dates else '', 'last':dates[-1] if dates else '', 'count':len(dates)}
+        if 'history_warning' in r:status[path]['history_warning']=r['history_warning']
         if 'rows' in r:status[path]['observation_period']=period(r['rows'])
         if 'series' in r:status[path]['series_periods']={k:period(v) for k,v in sorted(r['series'].items())}
         if path.startswith('tw/'):
@@ -171,7 +172,8 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1f','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1g','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
+    health['collection_summary']={'configured':len(status)-health['reason_counts'].get('not_approved',0),'disabled':health['reason_counts'].get('not_approved',0),'failed_configured':counts['failed']-health['reason_counts'].get('not_approved',0)}
     save(out/'data'/'health.json',health)
     print('Snapshot:',counts, 'Approved US:',len(fred),'Market:',len(twse))
     return health

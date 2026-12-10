@@ -35,14 +35,57 @@ def parse_bls(raw):
     if not out:raise ValueError('No recognized BLS observations')
     return out
 
+def _bls_window(start,end):
+    req=urllib.request.Request(BLS_URL,data=json.dumps({'seriesid':list(BLS.values()),'startyear':str(start),'endyear':str(end)}).encode(),headers={'Content-Type':'application/json','User-Agent':'MacroResearch/15.1g'})
+    with urllib.request.urlopen(req,timeout=20) as res:raw=res.read(rel.MAX+1)
+    if len(raw)>rel.MAX:raise ValueError('BLS response too large')
+    series=parse_bls(raw)
+    if any(not start<=int(d[:4])<=end for rows in series.values() for d,_ in rows):raise ValueError('BLS returned data outside requested years')
+    return {'series':series,'source':'BLS / public API v1','url':'https://www.bls.gov/developers/'}
+
+def merge_bls(current,history):
+    # Keep current observations authoritative. Never interpolate absent dates.
+    result=dict(current)
+    merged={k:dict(v) for k,v in current.get('series',{}).items()}
+    for part in history:
+        for k,rows in part.get('series',{}).items():
+            if k not in merged:continue
+            for d,v in rows:merged[k].setdefault(d,v)
+    result['series']={k:sorted([d,v] for d,v in rows.items()) for k,rows in merged.items()}
+    if any(len(result['series'][k])>len(v) for k,v in current.get('series',{}).items()):
+        result['source']='BLS / public API v1 (historical windows; revised history, cached separately)'
+    return result
+
 def get_bls():
-    def loader():
-        year=dt.date.today().year
-        req=urllib.request.Request(BLS_URL,data=json.dumps({'seriesid':list(BLS.values()),'startyear':str(year-9),'endyear':str(year)}).encode(),headers={'Content-Type':'application/json','User-Agent':'MacroResearch/15.0'})
-        with urllib.request.urlopen(req,timeout=20) as res:raw=res.read(rel.MAX+1)
-        if len(raw)>rel.MAX:raise ValueError('BLS response too large')
-        return {'series':parse_bls(raw),'source':'BLS / public API v1','url':'https://www.bls.gov/developers/'}
-    return rel.cached('US_DIRECT_BLS',loader,True)
+    year=dt.date.today().year
+    current=rel.cached('US_DIRECT_BLS',lambda:_bls_window(year-9,year),True)
+    if not current.get('series'):return current
+    history=[]; warnings=[]
+    fresh=current.get('state') in ('live','recent_cache')
+    # Older non-overlapping ten-year windows; refresh at most monthly per window.
+    # Failed historical calls are attempted only once per day, to limit unregistered API use.
+    for end in range(year-10,1969,-10):
+        start=max(1970,end-9); key=f'US_DIRECT_BLS_HISTORY_{start}_{end}'
+        old=rel.readcache(key); attempt=rel.readcache(key+'_attempt') or {}
+        now=dt.datetime.now(dt.timezone.utc)
+        def recent(record,field,days):
+            try:return 0<=(now-dt.datetime.fromisoformat(record[field])).total_seconds()<days*86400
+            except (ValueError,KeyError,TypeError):return False
+        if old and recent(old,'fetched',30):history.append(old);continue
+        if not fresh or recent(attempt,'attempted',1):
+            if old:history.append(old)
+            warnings.append(f'{start}-{end}: historical refresh deferred')
+            continue
+        # Persist attempt marker even on failure (not a published dataset).
+        rel.CACHE.mkdir(exist_ok=True)
+        marker=rel.CACHE/(key+'_attempt.json'); tmp=marker.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'attempted':rel.iso()}));os.replace(tmp,marker)
+        part=rel.cached(key,lambda s=start,e=end:_bls_window(s,e),True)
+        if part.get('series'):history.append(part)
+        if part.get('state') not in ('live','recent_cache'):warnings.append(f'{start}-{end}: historical refresh failed')
+    result=merge_bls(current,history)
+    if warnings:result['history_warning']='; '.join(warnings)
+    return result
 
 def parse_bea(raw,table):
     freq,mapping=BEA_TABLES[table];rev={v:k for k,v in mapping.items()};out={};j=json.loads(raw)
@@ -410,11 +453,12 @@ def _claims_form(html, today=None):
     from html.parser import HTMLParser
     from urllib.parse import urljoin,urlparse
     class Form(HTMLParser):
-        def __init__(self):super().__init__(convert_charrefs=True);self.forms=[];self.f=None;self.sel=None;self.opt=None;self.radio=None
+        def __init__(self):super().__init__(convert_charrefs=True);self.forms=[];self.f=None;self.sel=None;self.opt=None;self.radio=None;self.label=None
         def handle_starttag(self,t,attrs):
             a=dict(attrs)
-            if t=='form':self.f={'attrs':a,'inputs':[],'selects':[]};self.forms.append(self.f);self.radio=None
+            if t=='form':self.f={'attrs':a,'inputs':[],'selects':[],'labels':{}};self.forms.append(self.f);self.radio=None
             elif self.f is not None:
+                if t=='label':self.label=a.get('for');self.radio=None
                 if t=='input':
                     item=dict(a,label='');self.f['inputs'].append(item);self.radio=item if a.get('type','').lower()=='radio' else None
                 elif t=='select':self.sel={'name':a.get('name',''),'options':[]};self.f['selects'].append(self.sel);self.radio=None
@@ -422,15 +466,19 @@ def _claims_form(html, today=None):
         def handle_data(self,s):
             if self.opt is not None:self.opt['text']+=s
             elif self.radio is not None:self.radio['label']+=' '+s
+            if self.f is not None and self.label:self.f['labels'][self.label]=self.f['labels'].get(self.label,'')+' '+s
         def handle_endtag(self,t):
-            if t=='option':self.opt=None
+            if t=='label':self.label=None;self.radio=None
+            elif t=='option':self.opt=None
             elif t=='select':self.sel=None;self.opt=None
             elif t=='form':self.f=None;self.radio=None
-    p=Form();p.feed(html);matches=[]
+    p=Form();p.feed(html);matches=[]; shapes=[]
     for f in p.forms:
         radios=[x for x in f['inputs'] if x.get('type','').lower()=='radio']
-        nat=[x for x in radios if re.search(r'\bnational\b',x['label']+' '+x.get('value',''),re.I)]
-        fmt=[x for x in radios if re.search(r'\bhtml\b',x['label']+' '+x.get('value',''),re.I)]
+        def label(x):return ' '.join([x['label'],x.get('value',''),x.get('title',''),x.get('aria-label',''),f['labels'].get(x.get('id',''),'')])
+        nat=[x for x in radios if re.search(r'\bnational\b',label(x),re.I) and not re.search(r'\bstate\b',label(x),re.I)]
+        fmt=[x for x in radios if re.search(r'\bhtml\b',label(x),re.I) and not re.search(r'\bxml\b|spreadsheet',label(x),re.I)]
+        shapes.append(f'radios={len(radios)}, national={len(nat)}, html={len(fmt)}, selects={len(f["selects"])}')
         if len(nat)!=1 or len(fmt)!=1:continue
         years=[]
         for sel in f['selects']:
@@ -452,7 +500,7 @@ def _claims_form(html, today=None):
             url=urljoin(DOL_CLAIMS,f['attrs'].get('action') or DOL_CLAIMS)
             if urlparse(url).scheme!='https' or urlparse(url).hostname!='oui.doleta.gov':raise ValueError('Unexpected DOL form target')
             matches.append((url,f['attrs'].get('method','get').lower(),fields))
-    if len(matches)!=1:raise ValueError('DOL national HTML form not uniquely recognized')
+    if len(matches)!=1:raise ValueError('DOL national HTML form not uniquely recognized; '+ '; '.join(shapes[:4]))
     return matches[0]
 
 
@@ -524,7 +572,9 @@ def _get_claims():
         with opener.open(req,timeout=35) as res:raw=res.read(rel.MAX+1)
         if len(raw)>rel.MAX:raise ValueError('DOL response limit')
         return raw.decode('utf-8-sig',errors='replace')
-    url,method,fields=_claims_form(request(DOL_CLAIMS));encoded=urlencode(fields)
+    try:url,method,fields=_claims_form(request(DOL_CLAIMS))
+    except ValueError:url,method,fields=_claims_form(request(DOL_CLAIMS+'/'))
+    encoded=urlencode(fields)
     if method=='post':html=request(url,encoded.encode())
     elif method=='get':html=request(url+('&' if '?' in url else '?')+encoded)
     else:raise ValueError('Unsupported DOL form method')

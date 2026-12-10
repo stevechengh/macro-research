@@ -26,7 +26,7 @@ def _html(raw):
     p=Tables();p.feed(raw.decode('utf-8-sig',errors='replace') if isinstance(raw,bytes) else raw);return p
 
 def _number(s):
-    if s.strip() in ('','-','--','NA','N/A','W','Not Available'):return None
+    if s.strip().casefold() in ('','-','--','na','n/a','n.a.','n.a','w','not available','—','–'):return None
     v=float(s.replace(',',''));return v if math.isfinite(v) else None
 
 def parse_oil(raw, minimum=260):
