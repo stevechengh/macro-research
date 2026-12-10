@@ -185,13 +185,20 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1h','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1i','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
     health['collection_summary']={'configured':len(status)-health['reason_counts'].get('not_approved',0),'disabled':health['reason_counts'].get('not_approved',0),'failed_configured':counts['failed']-health['reason_counts'].get('not_approved',0)}
     health['us_series_audit']={path[3:-5]:r['series_audit'] for path,r in status.items() if path.startswith('us/')}
     health['source_diagnostics']={path:r['source_diagnostics'] for path,r in status.items() if 'source_diagnostics' in r}
     health['research_coverage']={name:sd.common_coverage(coverage_rows,ids,freq) for name,ids,freq in [('US_monthly_core',['CPIAUCSL','CPILFESL','PAYEMS','UNRATE','PCEC96','DSPIC96','RRSFS'],'M'),('US_quarterly_core',['GDPC1','PCECC96','GPDIC1','OPHNFB','ULCNFB'],'Q'),('TW_monthly_core',['TW_SCORE','TW_LEAD','TW_COIN','TW_IP','TW_UNEMP','TW_CPI'],'M'),('TW_structural_monthly',['TW_POP_DIRECT','TW_WORKAGE_DIRECT','TW_PROD_DIRECT','TW_HOURS_DIRECT'],'M'),('US_TW_GDP',['GDPC1','TW_GDP'],'Q')]}
     health['source_policy_notes']={'NFCI':{'state':'not_approved','source':'https://www.chicagofed.org/research/data/nfci/current-data','reason':'Direct CSV available; public redistribution permission not confirmed.'},'USREC':{'state':'not_approved','source':'https://www.nber.org/research/data/us-business-cycle-expansions-and-contractions','reason':'NBER site terms restrict extraction and redistribution; no automatic mirror or inference of current recession status.'},'LFWA64TTUSM647S':{'state':'not_approved','source':'https://data-explorer.oecd.org/','reason':'OECD 15–64 monthly seasonally adjusted population; exact monthly series mapping not verified. General OECD reuse terms have exceptions. No substitution with age 16+.'}}
     health['source_policy_notes']={k:v for k,v in health['source_policy_notes'].items() if status['us/'+k+'.json']['reason_code']=='not_approved'}
+    quality_by_id={}
+    for path,r in status.items():
+        if path.startswith('us/'):
+            k=path[3:-5];quality_by_id[k]=sd.quality(k,r,r['series_audit'],coverage_rows.get(k))
+        elif path.startswith('tw/'):
+            for k,audit in r.get('series_audit',{}).items():quality_by_id[k]=sd.quality(k,r,audit,coverage_rows.get(k))
+    health['data_quality']={'scope':'coverage_and_collection_only','series':quality_by_id,'status_counts':{s:sum(v['status']==s for v in quality_by_id.values()) for s in sorted({v['status'] for v in quality_by_id.values()})},'flag_counts':{s:sum(s in v['flags'] for v in quality_by_id.values()) for s in sorted({f for v in quality_by_id.values() for f in v['flags']})},'not_vintage':True}
     save(out/'data'/'health.json',health)
     print('Snapshot:',counts, 'Approved US:',len(fred),'Market:',len(twse))
     return health

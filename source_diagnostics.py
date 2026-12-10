@@ -59,3 +59,42 @@ def common_coverage(available, ids, freq):
     common=set.intersection(*[{r[0] for r in available[k]} for k in ids])
     audit=period_audit([[d,0] for d in sorted(common)],freq)
     return dict(result,state='available' if common else 'no_overlap',common_count=len(common),first=audit['first'],last=audit['last'],missing_periods=audit['missing_periods'],missing_examples=audit['missing_examples'])
+
+# Explicit, sourced exceptions. Never invent numeric replacements.
+KNOWN_MISSING={
+    'CPIAUCSL':('2025-10-01','https://www.bls.gov/cpi/additional-resources/2025-federal-government-shutdown-impact-cpi-faq.htm','BLS CPI not collected/published during appropriations lapse'),
+    'CPILFESL':('2025-10-01','https://www.bls.gov/cpi/additional-resources/2025-federal-government-shutdown-impact-cpi-faq.htm','BLS CPI not collected/published during appropriations lapse'),
+    'UNRATE':('2025-10-01','https://www.bls.gov/cps/methods/2025-federal-government-shutdown-impact-cps.htm','BLS CPS not collected during appropriations lapse'),
+    'UEMPLT5':('2025-10-01','https://www.bls.gov/cps/methods/2025-federal-government-shutdown-impact-cps.htm','BLS CPS not collected during appropriations lapse'),
+    'RRSFS':('2025-10-01','https://www.bls.gov/bls/bls-handling-of-missing-data.htm','Derived real retail requires missing CPI; no substitution'),
+}
+
+def quality(id, record, audit, rows=None):
+    """Coverage/collection quality, NOT independent numeric or economic validation.
+    Multiple flags may coexist; primary status preserves the most actionable issue."""
+    state=record.get('state','failed');reason=record.get('reason_code','');count=audit.get('count',0)
+    flags=[];known=[];missing=audit.get('missing_periods');missing_examples=audit.get('missing_examples',[])
+    if reason=='not_approved':flags.append('NOT_APPROVED')
+    elif not count or state=='failed':
+        err=record.get('error','').lower(); diagnostics=record.get('source_diagnostics',[])
+        # A download and parser failure can both happen across alternative sources.
+        if any(x in err for x in ('http ','timeout','dns','tls','ssl','urlerror')):flags.append('FETCH_FAILED')
+        if any(x in err for x in ('structureerror','parse','recognized','欄位','convert','insufficient')):flags.append('PARSE_FAILED')
+        if not flags:flags.append('FETCH_FAILED')
+    else:
+        if state=='fallback_cache':flags.append('FALLBACK_CACHE')
+        if audit.get('misaligned_dates') or audit.get('duplicates') or audit.get('range_outliers'):flags.append('INVALID_STRUCTURE')
+        if not audit.get('recent_observation',False):flags.append('STALE')
+        if id in KNOWN_MISSING:
+            d,url,why=KNOWN_MISSING[id]
+            # Only classify a missing observation within the actual coverage window.
+            if audit.get('first','')<=d<=audit.get('last','') and (d in missing_examples or rows is not None and not any(r[0]==d for r in rows)):
+                known.append({'period':d,'reason':why,'url':url});flags.append('SOURCE_MISSING')
+        if missing and missing>len(known):flags.append('UNEXPLAINED_GAPS')
+        # 60 months is the local structural-research target, not agency methodology.
+        target=60 if id in ('TW_POP_DIRECT','TW_WORKAGE_DIRECT','TW_OLD_SHARE','TW_DEP_RATIO','TW_PROD_DIRECT','TW_HOURS_DIRECT') else {'M':24,'Q':12,'W':52,'D':60}.get(audit.get('frequency'),2)
+        if count<target:flags.append('INSUFFICIENT_HISTORY')
+        if id=='ISRATIO' and 'mixed vintages' in record.get('source',''):flags.append('MIXED_VINTAGES')
+        if record.get('history_warning'):flags.append('HISTORY_WARNING')
+        if not flags:flags.append('VALID')
+    return {'status':flags[0],'flags':flags,'known_source_missing':known,'unexplained_missing_periods':max(0,missing-len(known)) if missing is not None else None,'count':count,'first':audit.get('first',''),'last':audit.get('last',''),'collection_state':state,'coverage_only':True,'numeric_validation':'not_independently_verified','history_target_months':60 if id in ('TW_POP_DIRECT','TW_WORKAGE_DIRECT','TW_OLD_SHARE','TW_DEP_RATIO','TW_PROD_DIRECT','TW_HOURS_DIRECT') else None}

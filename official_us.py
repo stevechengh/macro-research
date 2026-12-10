@@ -496,8 +496,16 @@ def _claims_form(html, today=None):
             details.append({'name':sd.label(sel['name']),'options':len(sel['options']),'year_count':len(opts),'first_year':min(opts,default=''),'last_year':max(opts,default='')})
             if len(opts)>=2 and sel['name']:years.append((sel['name'],opts))
         shapes[-1]={'radios':len(radios),'national':len(nat),'html':len(fmt),'selects':details}
-        if len(years)!=2:continue
-        start,end=years;year=(today or dt.date.today()).year
+        year=(today or dt.date.today()).year
+        # DOL's actual form has JS-populated strtdate/enddate selects (two placeholders
+        # each). The agency labels these as beginning/ending year (YYYY). Submit
+        # the documented year values only for these exact verified field names.
+        if len(years)!=2:
+            names={x['name'] for x in f['selects']}
+            if len(f['selects'])!=3 or names!={'strtdate','enddate','states[]'} or years:continue
+            years=[('strtdate',{str(year-39):str(year-39),str(year-1):str(year-1)}),('enddate',{str(year-1):str(year-1),str(year):str(year)})]
+            shapes[-1]['year_mode']='dynamic_year_fields'
+        start,end=years
         # Identify names when explicit; otherwise agency page order is beginning then ending.
         if re.search(r'end|stop|toyear|^to$',start[0],re.I) and re.search(r'begin|start|from',end[0],re.I):start,end=end,start
         end_options=[int(y) for y in end[1] if int(y)<=year]
@@ -596,7 +604,12 @@ def _get_claims():
     if method=='post':html=request(url,encoded.encode())
     elif method=='get':html=request(url+('&' if '?' in url else '?')+encoded)
     else:raise ValueError('Unsupported DOL form method')
-    return parse_claims_html(html)
+    rows=parse_claims_html(html)
+    # Reject old/partial responses, even if they contain a valid-looking table.
+    latest=dt.date.fromisoformat(rows[-1][0]); today=dt.date.today()
+    if (today-latest).days>35 or len(rows)<52:
+        raise sd.StructureError('DOL response lacks recent weekly data',{'format':'HTML','stage':'result','count':len(rows),'first':rows[0][0],'last':rows[-1][0]})
+    return rows
 
 
 def get_demand(group, bls=None):
@@ -607,7 +620,8 @@ def get_demand(group, bls=None):
             'CLAIMS':'U.S. Department of Labor / ETA national initial claims, SA, week ending Saturday'}
     def loader():
         if group=='M3':rows=parse_m3(rel.download(urls[group]))
-        elif group=='MTIS':rows=parse_mtis(rel.download(urls[group]))
+        elif group=='MTIS':
+            return get_mtis_history(rel.download)
         elif group=='CLAIMS':rows=_get_claims()
         elif group=='RETAIL':
             if not bls or bls.get('state') not in ('live','recent_cache') or not bls.get('series',{}).get('CPIAUCSL'):raise ValueError('Valid current BLS CPI required for real retail sales')
@@ -615,3 +629,84 @@ def get_demand(group, bls=None):
         else:raise ValueError('Unknown demand group')
         return {'series':{DEMAND_GROUPS[group]:rows},'source':labels[group]+' (latest revised history)','url':urls[group]}
     return rel.cached('US_DIRECT_DEMAND_'+group,loader,True)
+
+MTIS_ARCHIVE='https://www.census.gov/mtis/historic_releases.html'
+MTIS_CURRENT='https://www.census.gov/mtis/www/mtis_current.xlsx'
+
+def parse_mtis_release(raw):
+    """Table 1, adjusted Total business, reported ratios; corroborate against sales/inventory.
+    Never derive a substitute ratio or read the not-adjusted table."""
+    candidates=[]; shapes=[]
+    for name,rows in _xlsx_rows(raw):
+        shapes.append({'sheet':sd.label(name),'header_preview':sd.headers(rows,12,14)})
+        for i,r in enumerate(rows[:25]):
+            heading=' '.join(str(v).lower() for v in r)
+            if not ('table 1' in heading and 'sales' in heading and 'inventor' in heading):continue
+            for j in range(i+1,min(i+12,len(rows))):
+                hdr=rows[j]; ratio=[k for k,v in enumerate(hdr) if re.search(r'inventor.*sales.*ratio',str(v),re.I)]
+                if len(ratio)!=1:continue
+                c=ratio[0]
+                for h in range(j+1,min(j+5,len(rows))):
+                    datecells=rows[h]; dates=[_month_date(re.sub(r'(?<=[A-Za-z])\.(?=\s)','',str(datecells[k]))) if k<len(datecells) else None for k in range(c,c+3)]
+                    if not all(dates) or len(set(dates))!=3:continue
+                    d0,d1,d2=[dt.date.fromisoformat(d) for d in dates]
+                    if d0.year*12+d0.month-(d1.year*12+d1.month)!=1 or d2.year!=d0.year-1 or d2.month!=d0.month:continue
+                    adjusted=False
+                    for r2 in rows[h+1:min(h+22,len(rows))]:
+                        label=' '.join(str(v) for v in r2[:max(1,c-6)]).strip().lower()
+                        if re.search(r'\bnot\s+adjusted\b',label):break
+                        if re.search(r'^adjusted(?:\s|[1¹]|$)',label):adjusted=True;continue
+                        if not adjusted or not re.search(r'^total\s+business\b',label):continue
+                        if len(r2)<c+3 or c<6:continue
+                        v=[_num(x) for x in r2[c-6:c+3]]
+                        if len(v)!=9 or any(x is None for x in v):continue
+                        if any(not .1<=v[k+6]<=10 or v[k]<=0 or v[k+3]<=0 or abs(v[k+3]/v[k]-v[k+6])>.011 for k in range(3)):continue
+                        candidates.append(sorted(zip(dates,v[6:])));break
+    unique=[]
+    for c in candidates:
+        if c not in unique:unique.append(c)
+    if len(unique)!=1:raise sd.StructureError('Census MTIS release Table 1 adjusted total business not uniquely recognized',{'format':'XLSX','sheets':shapes[:4]})
+    return [[d,v] for d,v in unique[0]]
+
+
+def get_mtis_history(download):
+    """Long workbook remains primary. Only add absent dates from explicitly dated releases.
+    Such observations are mixed release vintages, not a latest-revised or point-in-time panel."""
+    rows=parse_mtis(download(CENSUS_MTIS)); merged=dict(rows); details=[]; warnings=[]; added={}
+    audit=sd.period_audit(rows,'M'); missing=set(audit['missing_examples']); today=dt.date.today()
+    if audit['recent_observation'] and not missing:return {'series':{'ISRATIO':rows},'source':'U.S. Census Bureau / MTIS adjusted total business inventories/sales ratio (latest revised history)','url':CENSUS_MTIS}
+    # Archive link paths are verified from the official historical release index.
+    from html.parser import HTMLParser
+    class A(HTMLParser):
+        def __init__(self):super().__init__();self.urls=[]
+        def handle_starttag(self,tag,attrs):
+            if tag!='a':return
+            u=urllib.parse.urljoin(MTIS_ARCHIVE,dict(attrs).get('href',''));p=urllib.parse.urlsplit(u)
+            m=re.fullmatch(r'/mtis/historical/mtis_?(\d{2})(\d{2})\.xlsx',p.path,re.I)
+            if p.scheme=='https' and p.hostname=='www2.census.gov' and m and 1<=int(m[2])<=12:
+                d=f'20{m[1]}-{m[2]}-01';self.urls.append((d,u))
+    try:
+        a=A();a.feed(download(MTIS_ARCHIVE).decode('utf-8',errors='replace')); urls=sorted(set(a.urls),reverse=True)
+    except Exception as e:urls=[];warnings.append('archive index: '+rel.error_text(e))
+    # Current release tables link on the official MTIS current report.
+    try:
+        r=parse_mtis_release(download(MTIS_CURRENT)); d=max(x[0] for x in r)
+        if d>today.replace(day=1).isoformat():raise ValueError('MTIS current period in future')
+        for day,v in r:
+            if day not in merged:merged[day]=v;added[day]=MTIS_CURRENT
+        details.append({'release_period':d,'state':'parsed','url':MTIS_CURRENT})
+    except Exception as e:details.append({'release_period':'current','state':'failed','error':rel.error_text(e),**({'structure':e.detail} if hasattr(e,'detail') else {})})
+    def preceding(d):
+        x=dt.date.fromisoformat(d);return (x-dt.timedelta(days=1)).replace(day=1).isoformat()
+    selected=[(d,u) for d,u in urls if d>rows[-1][0] or d in missing or preceding(d) in missing][:6]
+    for d,u in selected:
+        try:
+            r=parse_mtis_release(download(u))
+            if max(x[0] for x in r)!=d:raise ValueError('MTIS archive period mismatch')
+            for day,v in r:
+                if day not in merged:merged[day]=v;added[day]=u
+            details.append({'release_period':d,'state':'parsed','url':u})
+        except Exception as e:details.append({'release_period':d,'state':'failed','error':rel.error_text(e),**({'structure':e.detail} if hasattr(e,'detail') else {})})
+    if added:warnings.append('Added dates from dated official releases; mixed vintages, not a single revised history')
+    if not added or any(x['state']=='failed' for x in details):warnings.append('Archive supplementation incomplete; preserve original validated workbook')
+    return {'series':{'ISRATIO':rel.valid_rows(merged.items())},'source':'U.S. Census Bureau / MTIS adjusted total business inventories/sales ratio'+(' (workbook + dated releases; mixed vintages)' if added else ' (workbook)'), 'url':CENSUS_MTIS,'history_warning':' | '.join(warnings),'source_diagnostics':[{'format':'XLSX','archive':MTIS_ARCHIVE,'added_dates':added,'attempts':details}]}

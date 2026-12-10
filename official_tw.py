@@ -42,6 +42,22 @@ def national(x):return norm(x) in NATIONAL
 def population_csv(raw, minimum=24):
     text=rel.decode(raw); dialect=csv.excel_tab if '\t' in (text.splitlines() or [''])[0] else csv.excel
     rows=list(csv.reader(io.StringIO(text),dialect)); candidates=[]; shapes=[]
+    # MOI CSV combines date / area / sex in a single dimension. Annual rows
+    # (e.g. 106年/區域別總計/計) must NEVER be interpreted as January or December.
+    for i,h in enumerate(rows[:12]):
+        h=[norm(x) for x in h]
+        if len(h)>=5 and h[:2]==['人口數','人口數'] and all(a in h[j] for j,a in [(2,'0至14'),(3,'15至64'),(4,'65歲以上')]):
+            combined={k:[] for k in POP_IDS}; rejected=0
+            for r in rows[i+1:]:
+                if len(r)<5:continue
+                parts=[norm(x) for x in r[0].split('/')]
+                if len(parts)!=3 or parts[1] not in ('區域別總計','全國','全國總計','總計') or parts[2] not in ('計','總計','合計'):continue
+                d=month(parts[0]);
+                if not d:continue
+                try:vals=_population_values(*[number(x) for x in r[1:5]])
+                except ValueError:rejected+=1;continue
+                for k,v in zip(POP_IDS,vals):combined[k].append((d,v))
+            if combined[POP_IDS[0]] and not rejected:candidates.append({k:rel.valid_rows(v) for k,v in combined.items()})
     for i,h in enumerate(rows[:12]):
         h=[norm(x) for x in h]
         def idx(pred):
@@ -240,11 +256,19 @@ def population_history(download=_download):
     def fail(stage,e):
         errors.append(stage+': '+rel.error_text(e))
         details.append({'stage':stage,'error':rel.error_text(e),**({'structure':e.detail} if hasattr(e,'detail') else {})})
-    # Fast official resource first, often only a limited window. Never infer missing months.
-    try:merge(population_csv(download(POP_RESOURCE),minimum=1),POP_RESOURCE)
-    except Exception as e:fail('official CSV',e)
+    # National monthly household-registration releases explicitly report all age groups.
+    # They are not forecasts, local populations or annual totals.
+    try:
+        news,news_details=population_news_history(download)
+        if news[POP_IDS[0]]:merge(news,RIS_NEWS)
+        details.extend(news_details)
+    except Exception as e:fail('RIS monthly releases',e)
+    # Try legacy CSV only if recent history still insufficient. Annual rows are rejected.
+    if len(merged[POP_IDS[0]])<24:
+        try:merge(population_csv(download(POP_RESOURCE),minimum=1),POP_RESOURCE)
+        except Exception as e:fail('official CSV',e)
     for start,end in population_windows():
-        if len(merged[POP_IDS[0]])>=36:break
+        if len(merged[POP_IDS[0]])>=12:break
         url=population_url(start,end)
         try:
             part=population_csv(download(url),minimum=1)
@@ -257,7 +281,7 @@ def population_history(download=_download):
     n=len(merged[POP_IDS[0]])
     if n<12:raise sd.StructureError('MOI: insufficient verified national monthly observations; '+ ' | '.join(errors),{'format':'CSV','attempts':details[:4],'valid_months':n})
     if n<24:errors.append(f'Only {n} verified monthly observations; short history, target >=24; no interpolation')
-    return {'series':{k:rel.valid_rows(v.items()) for k,v in merged.items()},'source':'內政部 / 戶籍人口三段年齡組（全國；老年占比、扶養比自行計算；分段歷史）','url':first_url,'history_warning':' | '.join(errors),'source_diagnostics':details[:4]}
+    return {'series':{k:rel.valid_rows(v.items()) for k,v in merged.items()},'source':'內政部戶政司 / 全國戶籍人口每月統計（三段年齡；老年占比、扶養比自行計算）','url':first_url,'history_warning':' | '.join(errors),'source_diagnostics':details[:8]}
 
 def payroll_history(group, download=_download):
     errors=[];details=[];found=None
@@ -270,6 +294,12 @@ def payroll_history(group, download=_download):
     for prev in range(y-1,y-4,-1):
         item=next((x for x in found if x[0]==prev*12+12),None)
         if item:chosen.append(item)
+    # One earlier transition-year bulletin may contain a longer same-base overlap.
+    # No rebasing or ratio stitching without separately verified overlap.
+    if group=='productivity':
+        extra=next((x for x in found if x[0]==(y-2)*12+6),None)
+        if extra and extra not in chosen:chosen.append(extra)
+    chosen.sort(reverse=True)
     merged={};base=None;first_url=''
     for stamp,page in chosen:
         period=month(f'{(stamp-1)//12}年{(stamp-1)%12+1}月');stage='bulletin links'
@@ -286,7 +316,108 @@ def payroll_history(group, download=_download):
             if not merged:raise sd.StructureError('DGBAS latest bulletin failed; '+errors[-1],{'format':'ODS','attempts':details})
     if len(merged)<12:raise sd.StructureError('DGBAS fewer than 12 verified monthly observations',{'format':'ODS','attempts':details})
     if len(merged)<24:errors.append(f'Only {len(merged)} verified monthly observations; short history, target >=24')
-    return {'series':{key:rel.valid_rows(merged.items())},'source':'主計總處 / 薪資與生產力統計月報 表'+str(TABLES[group][0])+'（歷期月資料；非年度平均）','url':first_url,'history_warning':' | '.join(errors),'source_diagnostics':details[:4]}
+    return {'series':{key:rel.valid_rows(merged.items())},'source':'主計總處 / 薪資與生產力統計月報 表'+str(TABLES[group][0])+'（歷期月資料；非年度平均）','url':first_url,'history_warning':' | '.join(errors),'source_diagnostics':details[:6]}
 
 def get(group,force=False):
     return rel.cached('TW_15e_'+group,lambda:population_history(_download) if group=='population' else payroll_history(group,_download),force)
+
+RIS_NEWS='https://www.ris.gov.tw/info-liferay/app/channel/newsEnglish/1?view=top'
+RIS_DETAIL='https://www.ris.gov.tw/info-liferay/app/channel/newsEnglishDetail/'
+RIS_ZH_DETAIL='https://www.ris.gov.tw/info-liferay/app/channel/newsDetail/'
+RIS_ZH_SEEDS={'2026-10-01':'26309287','2026-11-01':'26337285'}
+# Verified public monthly report URLs, not hard-coded economic observations.
+# The live index supplies subsequent releases; every document verifies its own period.
+RIS_SEEDS={'2025-08-01':'26245243','2025-09-01':'26245245','2025-10-01':'26245246','2025-11-01':'26245248','2025-12-01':'26245250','2026-01-01':'26245251','2026-02-01':'26245253','2026-03-01':'26245255','2026-04-01':'26245256','2026-05-01':'26245257','2026-06-01':'26245259','2026-07-01':'26245260','2026-08-01':'26247263','2026-09-01':'26278262'}
+
+def _population_values(total,young,work,old):
+    if any(v is None or v<0 or v!=int(v) for v in (total,young,work,old)) or not 15_000_000<=total<=30_000_000 or young+work+old!=total or not .4*total<=work<=.85*total:
+        raise ValueError('MOI national age counts do not reconcile')
+    return total,work,old/total*100,(young+old)/work*100
+
+class RISPage(HTMLParser):
+    def __init__(self):super().__init__(convert_charrefs=True);self.text=[];self.anchors=[];self.a=None;self.hidden=0
+    def handle_starttag(self,tag,attrs):
+        a=dict(attrs)
+        if tag in ('script','style'):self.hidden+=1
+        if tag=='a':self.a=[a,[]]
+    def handle_endtag(self,tag):
+        if tag in ('script','style'):self.hidden=max(0,self.hidden-1)
+        if tag=='a' and self.a:self.anchors.append(self.a);self.a=None
+    def handle_data(self,data):
+        if self.hidden:return
+        self.text.append(data)
+        if self.a:self.a[1].append(data)
+
+def _news_period(text):
+    m=re.search(r'Household registration statistics data analysis in\s+([A-Za-z]+)\s+(20\d{2})',text,re.I)
+    if not m:return None
+    for fmt in ('%b %Y','%B %Y'):
+        try:return dt.datetime.strptime(' '.join(m.groups()),fmt).date().isoformat()
+        except ValueError:pass
+    return None
+
+def _zh_news_period(text):
+    m=re.search(r'(?:民國)?(\d{2,3})\s*年\s*(\d{1,2})\s*月\s*戶口統計資料分析',text)
+    return month(f'{m[1]}年{m[2]}月') if m else None
+
+def ris_news_links(raw):
+    p=RISPage();p.feed(rel.decode(raw)); found={}
+    for a,t in p.anchors:
+        title=' '.join(' '.join(t).split());d=_news_period(title);zh=False
+        if not d:d=_zh_news_period(title);zh=True
+        if not d:continue
+        # Accept direct links or an official JavaScript detail link containing
+        # exactly one numeric news id; never execute JS.
+        attrs=' '.join(a.get(k,'') for k in ('href','onclick','data-href','data-url'))
+        ids=set(re.findall(r'news(?:English)?Detail/(\d{7,10})\b',attrs))
+        if not ids:ids=set(re.findall(r"(?<!\d)(\d{8})(?!\d)",attrs))
+        if len(ids)==1:found[d]=(RIS_ZH_DETAIL if zh else RIS_DETAIL)+next(iter(ids))
+    return found
+
+def parse_ris_news(raw,expected):
+    p=RISPage();p.feed(rel.decode(raw)); text=' '.join(' '.join(p.text).split()); d=_news_period(text);zh=False
+    if not d:d=_zh_news_period(text);zh=True
+    if d!=expected or not month(d or ''):raise ValueError('RIS report title/period mismatch')
+    # National total and explicit age brackets from the same report.
+    patterns=[r'\bthe total population was\s+([\d,]+)\b',r'\bpopulation aged\s+0\s*(?:to|[-–])\s*14\s+was\s+([\d,]+)\b',r'\bpopulation aged\s+15\s*(?:to|[-–])\s*64\s+was\s+([\d,]+)\b',r'\bpopulation aged\s+(?:over\s+65|65\s*(?:and over|or over|and above|and older))\s+was\s+([\d,]+)\b']
+    if zh:
+        patterns=[r'(?:民國)?\d{2,3}\s*年\s*\d{1,2}\s*月\s*底人口數為\s*([\d,]+)\s*人',r'0\s*(?:至|[-～~])\s*14歲人口數為\s*([\d,]+)\s*人',r'15\s*(?:至|[-～~])\s*64歲人口數為\s*([\d,]+)\s*人',r'65歲以上人口數為\s*([\d,]+)\s*人']
+    vals=[]
+    for pattern in patterns:
+        matches=set(re.findall(pattern,text,re.I))
+        if len(matches)!=1:raise sd.StructureError('RIS national population or age group not uniquely recognized',{'format':'HTML','period':expected,'matched_fields':len(vals)})
+        vals.append(int(matches.pop().replace(',','')))
+    return _population_values(*vals)
+
+def population_news_history(download=_download):
+    import time
+    found={d:RIS_DETAIL+i for d,i in RIS_SEEDS.items()};found.update({d:RIS_ZH_DETAIL+i for d,i in RIS_ZH_SEEDS.items()}); errors=[]
+    # The first two official pages expose ~40 releases. Bounded requests.
+    for url in ('https://www.ris.gov.tw/info-liferay/app/channel/news/1?view=top',RIS_NEWS,'https://www.ris.gov.tw/info-liferay/app/channel/newsEnglish/2?view=top'):
+        try:found.update(ris_news_links(download(url)))
+        except Exception as e:errors.append(rel.error_text(e))
+    out={k:[] for k in POP_IDS}; failed=[]; accepted=[]; accepted_urls={}; started=time.monotonic(); consecutive=0
+    for d,u in sorted(found.items(),reverse=True)[:36]:
+        if not month(d):continue
+        if time.monotonic()-started>180 or consecutive>=4:
+            errors.append('RIS bounded request budget reached');break
+        cachekey='TW_RIS_MONTH_'+d[:7].replace('-','')
+        try:
+            old=rel.readcache(cachekey)
+            if old and old.get('url')==u and old.get('period')==d and 'age_counts' in old:
+                age=(dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(old['fetched'])).total_seconds()
+                if 0<=age<30*86400:vals=tuple(old['age_counts'])
+                else:old=None
+            else:old=None
+            if not old:
+                def load():return {'age_counts':list(parse_ris_news(download(u),d)),'period':d,'url':u}
+                r=rel.cached(cachekey,load,True)
+                if r.get('state') not in ('live','recent_cache') or r.get('period')!=d or r.get('url')!=u:raise ValueError(r.get('error','RIS download failed'))
+                vals=r['age_counts'];time.sleep(.25)
+            if len(vals)!=4 or not 15_000_000<=vals[0]<=30_000_000 or not 0<vals[1]<vals[0] or not 0<vals[2]<100 or not 0<vals[3]<300:raise ValueError('RIS cache invalid')
+            for k,v in zip(POP_IDS,vals):out[k].append((d,v))
+            accepted.append(d);accepted_urls[d]=u;consecutive=0
+        except Exception as e:
+            consecutive+=1;failed.append({'period':d,'error':rel.error_text(e)})
+    # Return verified real monthly rows only, even when the archive has gaps.
+    return {k:rel.valid_rows(v) for k,v in out.items()},[{'format':'HTML','stage':'RIS national monthly releases','discovered_months':len(found),'parsed_months':len(accepted),'latest':max(accepted,default=''),'accepted_periods':accepted_urls,'index_errors':errors,'failed':failed[:12]}]
