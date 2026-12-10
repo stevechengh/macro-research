@@ -17,6 +17,14 @@ class WebTests(unittest.TestCase):
  def test_unapproved(self):
   with patch.dict(os.environ,{'FRED_APPROVED_SERIES':'SP500'}):
    with self.assertRaises(ValueError):p.approved('FRED_APPROVED_SERIES',p.CONFIG['fred_candidates'])
+ def test_catalog(self):
+  self.assertEqual(len(p.ALL),48)
+  self.assertFalse(p.ALL & {'B01','D01','DATE','GOLD','TAIEX','TW','US','M','Q','D','EPS','R01','G02','H02'})
+  self.assertIn('GDPC1',p.ALL);self.assertIn('DGS2',p.ALL)
+ def test_bls_quarterly(self):
+  import official_us as d
+  fixture={'status':'REQUEST_SUCCEEDED','Results':{'series':[{'seriesID':d.BLS['OPHNFB'],'data':[{'year':'2023','period':period,'value':v} for period,v in [('Q01','100'),('Q02','101'),('M03','999'),('Q05','999')]]}]}}
+  self.assertEqual(d.parse_bls(json.dumps(fixture))['OPHNFB'],[['2023-01-01',100.0],['2023-04-01',101.0]])
  def test_direct_parsers(self):
   import official_us as d
   fixture={'status':'REQUEST_SUCCEEDED','Results':{'series':[{'seriesID':'LNS14000000','data':[{'year':'2023','period':'M01','value':'3.4'},{'year':'2023','period':'M02','value':'3.6'},{'year':'2023','period':'M13','value':'4'}]}]}}

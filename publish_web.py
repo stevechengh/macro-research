@@ -5,7 +5,15 @@ import market_data as market
 import official_us as direct
 ROOT=pathlib.Path(__file__).resolve().parent
 CONFIG=json.loads((ROOT/'web_config.json').read_text())
-ALL=set(re.findall(r"\['([A-Z0-9]+)','",(ROOT/'index.html').read_text(encoding='utf-8'))) | market.FRED_IDS
+def declared_ids(html):
+    # Read only the actual US indicator catalog, never unrelated chart/rule arrays.
+    block=re.search(r"const\s+defs\s*=\s*\[(.*?)\]\.map\(",html,re.S)
+    if not block: raise ValueError('Missing US indicator catalog')
+    ids=re.findall(r"\['([A-Z0-9]+)','[^'\n]+','[MQWD]','(?:level|yoy)','(?:core|extra|meta)','[^'\n]+'",block.group(1))
+    if not ids or len(ids)!=len(set(ids)):raise ValueError('Invalid US indicator catalog')
+    if len(ids)!=len(re.findall(r"\['[A-Z0-9]+','",block.group(1))):raise ValueError('Unrecognized US indicator definition')
+    return set(ids)
+ALL=declared_ids((ROOT/'index.html').read_text(encoding='utf-8')) | market.FRED_IDS
 # FRED/third-party rights may restrict automated retrieval, software use and redistribution.
 # The operator must affirm authorization for the actual list, not merely availability of a URL.
 def approved(var, candidates):
@@ -19,11 +27,11 @@ def save(p,j):
     p.parent.mkdir(parents=True,exist_ok=True)
     p.write_text(json.dumps(j,ensure_ascii=False,separators=(',',':'),allow_nan=False),encoding='utf-8')
 
-def blocked(reason):return {'state':'failed','error':reason,'attempted':rel.iso()}
+def blocked(reason,reason_code='source_error'):return {'state':'failed','error':reason,'reason_code':reason_code,'attempted':rel.iso()}
 
 def safe_record(r):
     # Whitelist public fields; errors come from fixed network locations (no secrets).
-    out={k:r[k] for k in ('rows','series','source','url','fetched','attempted','state','error','symbol','month') if k in r}
+    out={k:r[k] for k in ('rows','series','source','url','fetched','attempted','state','error','symbol','month','reason_code') if k in r}
     return out
 
 def months(n=13):
@@ -62,19 +70,19 @@ def build(out, collect=True):
             if name.startswith('US_') and not name.startswith('US_DIRECT_') and name[3:] not in fred:f.unlink()
             if name.startswith('TWSE_') and name[5:].split('_')[0] not in twse:f.unlink()
     def record(path,r):
-        r=safe_record(r);save(out/'data'/path,r);status[path]={'state':r.get('state','failed'),'fetched':r.get('fetched',''),'error':r.get('error','')}
+        r=safe_record(r);save(out/'data'/path,r);status[path]={'state':r.get('state','failed'),'fetched':r.get('fetched',''),'error':r.get('error',''),'reason_code':r.get('reason_code','' if r.get('state') in ('live','recent_cache') else 'source_error'),'observation_count':len(r.get('rows',[])) if 'rows' in r else sum(len(v) for v in r.get('series',{}).values()),'series_ids':sorted(r.get('series',{}))}
     for id in sorted(ALL):
         path='us/'+id+'.json'
         if id in direct_by_id and direct_by_id[id].get('state') in ('live','recent_cache'):record(path,direct_by_id[id])
         elif id in fred:jobs.append((path,lambda id=id:rel.get_fred(id,True)))
         elif id in direct_by_id:record(path,direct_by_id[id])
-        elif id in direct.BLS:record(path,blocked('BLS 直接 API 取得失敗或欄位缺漏。'))
-        elif id in direct.BEA_IDS:record(path,blocked('BEA 直接 API 未設定 BEA_API_KEY 或擷取／欄位驗證失敗。'))
-        else:record(path,blocked('此序列未啟用公開發布：請核對資料授權及 FRED 使用條款。'))
+        elif id in direct.BLS:record(path,blocked('BLS 直接 API 取得失敗或欄位缺漏。','bls_missing'))
+        elif id in direct.BEA_IDS:record(path,blocked('BEA 直接 API 未設定 BEA_API_KEY 或擷取／欄位驗證失敗。','bea_missing' if os.getenv('BEA_API_KEY','').strip() else 'bea_key_not_configured'))
+        else:record(path,blocked('此序列未啟用公開發布：請核對資料授權及 FRED 使用條款。','not_approved'))
     for group in CONFIG['taiwan_groups']:
         path='tw/'+group+'.json'
         if collect:jobs.append((path,lambda g=group:rel.get_tw(g,True)))
-        else:record(path,blocked('離線空白建置，未連線擷取。'))
+        else:record(path,blocked('離線空白建置，未連線擷取。','offline_build'))
     for symbol in sorted(twse):
         for month in months():
             path='market/'+symbol+'/'+month+'.json';jobs.append((path,lambda s=symbol,m=month:market.get_twse(s,m,True)))
@@ -96,7 +104,7 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'counts':counts,'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1a','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status}
     save(out/'data'/'health.json',health)
     print('Snapshot:',counts, 'Approved US:',len(fred),'Market:',len(twse))
     return health

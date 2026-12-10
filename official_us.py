@@ -4,7 +4,8 @@ No silent substitution between unlike series or units.
 """
 import datetime as dt,json,os,re,urllib.request,urllib.parse
 import reliability as rel
-BLS={'PAYEMS':'CES0000000001','UNRATE':'LNS14000000','CPIAUCSL':'CUSR0000SA0','CPILFESL':'CUSR0000SA0L1E'}
+BLS={'PAYEMS':'CES0000000001','UNRATE':'LNS14000000','CPIAUCSL':'CUSR0000SA0','CPILFESL':'CUSR0000SA0L1E','UEMPLT5':'LNS13008396','OPHNFB':'PRS85006093','ULCNFB':'PRS85006113','HOANBS':'PRS85006033'}
+BLS_QUARTERLY={'OPHNFB','ULCNFB','HOANBS'}
 BEA_TABLES={
 'T10106':('Q',{'GDPC1':'gross domestic product','PCECC96':'personal consumption expenditures','GPDIC1':'gross private domestic investment','EXPGSC1':'exports','IMPGSC1':'imports','GCEC1':'government consumption expenditures and gross investment'}),
 'T20806':('M',{'PCEC96':'personal consumption expenditures','PCEDGC96':'durable goods','PCESC96':'services'}),
@@ -19,7 +20,17 @@ def parse_bls(raw):
     for item in j['Results']['series']:
         sid=item['seriesID'];key=rev.get(sid)
         if not key:continue
-        rows=rel.valid_rows((f"{r['year']}-{r['period'][1:]}-01",r['value']) for r in item['data'] if re.fullmatch(r'M(0[1-9]|1[0-2])',r['period']))
+        obs=[]
+        for r in item['data']:
+            period=r.get('period','')
+            if key in BLS_QUARTERLY:
+                if not re.fullmatch(r'Q0[1-4]',period):continue
+                month=(int(period[1:])-1)*3+1
+            else:
+                if not re.fullmatch(r'M(0[1-9]|1[0-2])',period):continue
+                month=int(period[1:])
+            obs.append((f"{r['year']}-{month:02}-01",r['value']))
+        rows=rel.valid_rows(obs)
         if len(rows)>=2:out[key]=rows
     if not out:raise ValueError('No recognized BLS observations')
     return out
