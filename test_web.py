@@ -1,8 +1,11 @@
-import unittest, tempfile, pathlib, os, json
+import unittest, tempfile, pathlib, os, json, io, zipfile
 from unittest.mock import patch
 import publish_web as p
 
 class WebTests(unittest.TestCase):
+ def setUp(self):
+  stub=patch.object(p.direct,'get_fed',return_value={'state':'failed','error':'fixture'})
+  stub.start();self.addCleanup(stub.stop)
  def test_empty(self):
   with tempfile.TemporaryDirectory() as d:
    out=pathlib.Path(d)/'site'; r=p.build(out,False)
@@ -43,5 +46,56 @@ class WebTests(unittest.TestCase):
  def test_flat_publish_no_key(self):
   rows=[['2023-01-01',22000],['2023-04-01',22100]]
   with tempfile.TemporaryDirectory() as t, patch.dict(os.environ,{'BEA_API_KEY':'','FRED_APPROVED_SERIES':'','TWSE_APPROVED_SYMBOLS':''}), patch.object(p.direct,'get_bls',return_value={'state':'failed'}), patch.object(p.direct,'get_bea_flat',side_effect=[{'state':'live','series':{'GDPC1':rows},'source':'BEA test'},{'state':'failed','error':'timeout'}]), patch.object(p.rel,'get_tw',return_value={'state':'failed'}), patch.object(p.rel,'CACHE',pathlib.Path(t)/'cache'):
-   out=pathlib.Path(t)/'site';h=p.build(out);self.assertEqual(h['patch'],'15.1b');self.assertEqual(h['sources']['us/GDPC1.json']['state'],'live');self.assertEqual(h['sources']['us/GDPC1.json']['observation_period']['last'],'2023-04-01');self.assertEqual(h['sources']['us/PCEC96.json']['reason_code'],'bea_flat_missing');self.assertEqual(h['sources']['us/SP500.json']['reason_code'],'not_approved')
+   out=pathlib.Path(t)/'site';h=p.build(out);self.assertEqual(h['patch'],'15.1c');self.assertEqual(h['sources']['us/GDPC1.json']['state'],'live');self.assertEqual(h['sources']['us/GDPC1.json']['observation_period']['last'],'2023-04-01');self.assertEqual(h['sources']['us/PCEC96.json']['reason_code'],'bea_flat_missing');self.assertEqual(h['sources']['us/SP500.json']['reason_code'],'not_approved')
+def fed_fixture(group, *, missing=None, bad_unit=None, duplicate=False):
+    from xml.sax.saxutils import quoteattr
+    d=p.direct; out=['<frb:Root xmlns:frb="urn:fed" xmlns:kf="urn:series">']
+    for key,(code,mult,lo,hi) in d.FED_MAP[group].items():
+        if key==missing:continue
+        unit='Currency' if group=='h41' else ('Percent:_Per_Year' if group=='h15' else 'Number')
+        attrs={'SERIES_NAME':code,'UNIT_MULT':str(1000 if key==bad_unit else mult),'UNIT':unit,'CURRENCY':'USD'}
+        dates=['2023-01-04','2023-01-11'] if group=='h41' else ['2023-01-03','2023-01-04','2023-01-05']
+        values={'DFF':[4,4,4],'DGS2':[4,4.5,4.6],'DGS10':[3.5,4,5],'DEXTAUS':[30,31,32],'DTWEXBGS':[120,121,122],'WALCL':[8000000,7900000]}[key]
+        series=['<kf:Series '+' '.join(k+'='+quoteattr(v) for k,v in attrs.items())+'>']
+        for date,val in zip(dates,values):
+            if key=='DGS2' and date=='2023-01-04':continue
+            series.append(f'<frb:Obs TIME_PERIOD="{date}" OBS_VALUE="{val}" OBS_STATUS="A"/>')
+        series.append('<frb:Obs TIME_PERIOD="2023-01-06" OBS_VALUE="0" OBS_STATUS="ND"/>')
+        series.append('</kf:Series>');out.extend(series)
+        if duplicate and key=='DGS2':out.extend(series)
+    out.append('</frb:Root>');return ''.join(out).encode()
+
+class FedTests(unittest.TestCase):
+ def test_h15_spread_common_dates(self):
+  r=p.direct.parse_fed_xml(io.BytesIO(fed_fixture('h15')),'h15')
+  self.assertEqual(r['T10Y2Y'],[['2023-01-03',-.5],['2023-01-05',.4]])
+  self.assertEqual(len(r['DFF']),3);self.assertEqual(len(r['DGS2']),2)
+ def test_h10_direction_and_h41_units(self):
+  d=p.direct;h=d.parse_fed_xml(io.BytesIO(fed_fixture('h10')),'h10')
+  self.assertEqual(h['DEXTAUS'][0],['2023-01-03',30.0]);self.assertEqual(h['DTWEXBGS'][0][1],120)
+  w=d.parse_fed_xml(io.BytesIO(fed_fixture('h41')),'h41');self.assertEqual(w['WALCL'][0][1],8000000)
+ def test_fail_closed(self):
+  for raw in [fed_fixture('h15',missing='DGS2'),fed_fixture('h15',bad_unit='DGS10'),fed_fixture('h15',duplicate=True),b'<!DOCTYPE root [<!ENTITY x "bad">]><root>&x;</root>']:
+   with self.assertRaises(ValueError):p.direct.parse_fed_xml(io.BytesIO(raw),'h15')
+ def test_zip_member(self):
+  f=io.BytesIO()
+  with zipfile.ZipFile(f,'w') as z:z.writestr('H15_data.xml',fed_fixture('h15'));z.writestr('H15_structure.xml','not observations')
+  f.seek(0);self.assertIn('T10Y2Y',p.direct.parse_fed_zip(f,'h15'))
+  bad=io.BytesIO()
+  with zipfile.ZipFile(bad,'w') as z:z.writestr('H15_structure.xml','x')
+  bad.seek(0)
+  with self.assertRaises(ValueError):p.direct.parse_fed_zip(bad,'h15')
+ def test_publish_fed_no_key(self):
+  def fake(g):return {'state':'live','source':'Fed fixture','series':p.direct.parse_fed_xml(io.BytesIO(fed_fixture(g)),g)}
+  with tempfile.TemporaryDirectory() as t, patch.dict(os.environ,{'BEA_API_KEY':'','FRED_APPROVED_SERIES':'','TWSE_APPROVED_SYMBOLS':''}),patch.object(p.direct,'get_bls',return_value={'state':'failed'}),patch.object(p.direct,'get_bea_flat',return_value={'state':'failed'}),patch.object(p.direct,'get_fed',side_effect=fake),patch.object(p.rel,'get_tw',return_value={'state':'failed'}),patch.object(p.rel,'CACHE',pathlib.Path(t)/'cache'),patch.object(p.rel,'get_fred') as fred:
+   h=p.build(pathlib.Path(t)/'site');self.assertEqual(h['patch'],'15.1c');self.assertEqual(h['counts']['live'],7);fred.assert_not_called()
+   for key in p.direct.FED_IDS:self.assertEqual(h['sources']['us/'+key+'.json']['state'],'live')
+   self.assertEqual(h['sources']['us/SP500.json']['reason_code'],'not_approved')
+ def test_fed_failure_and_cache(self):
+  def fake(g):
+   if g=='h41':return {'state':'failed','error':'timeout'}
+   if g=='h10':return {'state':'fallback_cache','error':'timeout','fetched':'2023-01-05T00:00:00Z','source':'Fed cached','series':p.direct.parse_fed_xml(io.BytesIO(fed_fixture(g)),g)}
+   return {'state':'live','source':'Fed fixture','series':p.direct.parse_fed_xml(io.BytesIO(fed_fixture(g)),g)}
+  with tempfile.TemporaryDirectory() as t,patch.dict(os.environ,{'BEA_API_KEY':'','FRED_APPROVED_SERIES':'','TWSE_APPROVED_SYMBOLS':''}),patch.object(p.direct,'get_bls',return_value={'state':'failed'}),patch.object(p.direct,'get_bea_flat',return_value={'state':'failed'}),patch.object(p.direct,'get_fed',side_effect=fake),patch.object(p.rel,'get_tw',return_value={'state':'failed'}),patch.object(p.rel,'CACHE',pathlib.Path(t)/'cache'):
+   h=p.build(pathlib.Path(t)/'site');self.assertEqual(h['sources']['us/WALCL.json']['reason_code'],'fed_xml_missing');self.assertEqual(h['sources']['us/DEXTAUS.json']['state'],'fallback_cache');self.assertEqual(h['sources']['us/DEXTAUS.json']['reason_code'],'fed_fallback_cache');self.assertEqual(h['counts']['live'],4)
 if __name__=='__main__':unittest.main()

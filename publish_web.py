@@ -58,6 +58,13 @@ def build(out, collect=True):
         for freq in direct.BEA_FLAT:
             try:direct_results['BEA_FLAT_'+freq]=direct.get_bea_flat(freq)
             except Exception as e:direct_results['BEA_FLAT_'+freq]=blocked(type(e).__name__)
+        # Releases are independent; run bounded archive downloads concurrently.
+        with cf.ThreadPoolExecutor(max_workers=3) as pool:
+            pending={pool.submit(direct.get_fed,g):g for g in direct.FED_MAP}
+            for future in cf.as_completed(pending):
+                g=pending[future]
+                try:direct_results['FED_'+g]=future.result()
+                except Exception as e:direct_results['FED_'+g]=blocked(type(e).__name__)
         key=os.getenv('BEA_API_KEY','').strip()
         if key:
             for table in direct.BEA_TABLES:
@@ -68,6 +75,11 @@ def build(out, collect=True):
         for id,rows in r.get('series',{}).items():
             item={k:v for k,v in r.items() if k!='series'}|{'rows':rows}
             if group.startswith('BEA_FLAT_'):item['source']+=' / '+direct.BEA_FLAT[group[-1]][id][0]
+            if group.startswith('FED_'):
+                g=group[4:]
+                code=direct.FED_MAP[g].get(id,('same-date DGS10 minus DGS2',))[0]
+                item['source']+=' / '+code
+                if item.get('state')=='fallback_cache':item['reason_code']='fed_fallback_cache'
             old=direct_by_id.get(id)
             if not old or (old.get('state') not in ('live','recent_cache') and item.get('state') in ('live','recent_cache')):direct_by_id[id]=item
     # Delete revoked cached series before saving a new Actions cache.
@@ -77,7 +89,7 @@ def build(out, collect=True):
             if name.startswith('US_') and not name.startswith('US_DIRECT_') and name[3:] not in fred:f.unlink()
             if name.startswith('TWSE_') and name[5:].split('_')[0] not in twse:f.unlink()
     def record(path,r):
-        r=safe_record(r);save(out/'data'/path,r);status[path]={'state':r.get('state','failed'),'fetched':r.get('fetched',''),'error':r.get('error',''),'reason_code':r.get('reason_code','' if r.get('state') in ('live','recent_cache') else 'source_error'),'observation_count':len(r.get('rows',[])) if 'rows' in r else sum(len(v) for v in r.get('series',{}).values()),'series_ids':sorted(r.get('series',{}))}
+        r=safe_record(r);save(out/'data'/path,r);status[path]={'state':r.get('state','failed'),'fetched':r.get('fetched',''),'error':r.get('error',''),'reason_code':r.get('reason_code','' if r.get('state') in ('live','recent_cache') else 'source_error'),'observation_count':len(r.get('rows',[])) if 'rows' in r else sum(len(v) for v in r.get('series',{}).values()),'series_ids':sorted(r.get('series',{})),'source':r.get('source',''),'url':r.get('url','')}
         def period(rows):
             dates=sorted(x[0] for x in rows if isinstance(x,(list,tuple)) and len(x)>=2 and isinstance(x[0],str))
             return {'first':dates[0] if dates else '', 'last':dates[-1] if dates else '', 'count':len(dates)}
@@ -93,6 +105,10 @@ def build(out, collect=True):
             freq=next(f for f,m in direct.BEA_FLAT.items() if id in m)
             error=direct_results.get('BEA_FLAT_'+freq,{}).get('error','')
             record(path,blocked('BEA 免金鑰公開檔案未取得或欄位／單位驗證失敗。'+(' '+error if error else ''),'bea_flat_missing'))
+        elif id in direct.FED_IDS:
+            g='h15' if id=='T10Y2Y' else next(g for g,m in direct.FED_MAP.items() if id in m)
+            error=direct_results.get('FED_'+g,{}).get('error','')
+            record(path,blocked('FED '+g.upper()+' 官方 XML 未取得或序列驗證失敗。'+(' '+error if error else ''),'fed_xml_missing'))
         else:record(path,blocked('此序列未啟用公開發布：請核對資料授權及 FRED 使用條款。','not_approved'))
     for group in CONFIG['taiwan_groups']:
         path='tw/'+group+'.json'
@@ -119,7 +135,7 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1b','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1c','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status}
     save(out/'data'/'health.json',health)
     print('Snapshot:',counts, 'Approved US:',len(fred),'Market:',len(twse))
     return health
