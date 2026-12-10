@@ -1,20 +1,28 @@
-Macro Research V15.1c — FED 貨幣政策與金融資料（免 API Key）
-適用：原 V15 / V15.1a / V15.1b；此為累積修正，包含 15.1a、15.1b 的程式。
-解壓後只將 publish_web.py、official_us.py、test_web.py 上傳至既有 GitHub Repository 根目錄覆蓋。本文不需上傳。
-維持原有 index.html、GitHub Pages、workflow、Secrets、公開授權設定及網站網址，不需要新增 API Key。
+Macro Research V15.1d | 美國需求與就業領先指標補強
 
-新增七個既有序列的直接來源：
-H.15: DFF=RIFSPFF_N.D（每日百分比），DGS2=RIFLGFCY02_N.B、DGS10=RIFLGFCY10_N.B（營業日百分比）；T10Y2Y=同日 DGS10-DGS2（百分點，不補空缺）。
-H.10: DEXTAUS=RXI_N.B.TA（TWD/USD），DTWEXBGS=JRXWTFB_N.B（廣義名目貿易加權美元指數，非 DXY）。
-H.4.1: WALCL=RESPPMA_N.WW（週三總資產，百萬美元，不換算）。
-來源：Federal Reserve Board，直接使用 release landing page 的 XML ZIP；不用即將退役的 DDP 下載網址。
-https://www.federalreserve.gov/releases/h15/
-https://www.federalreserve.gov/releases/h10/
-https://www.federalreserve.gov/releases/h41/
-https://www.federalreserve.gov/data/ddp-retirement-frequently-asked-questions.htm
-https://www.federalreserve.gov/disclaimer.htm
-使用明確序列代號、觀測狀態 A、單位倍率檢查、日期/量級檢查；流式 XML 解析、下載大小/時間上限、拒絕 DTD、每組獨立重試/快取。每組完整才替換該組快取。資料為最新修訂歷史而非 ALFRED 即時歷史版本。
-新增 health.json: patch=15.1c，來源與 URL、fed_xml_missing、fed_fallback_cache；維持原有 observation_period/series_periods。
-測試：25 項 Python 單元測試、8 組 JavaScript 引擎測試通過（合成資料）。實際 FED ZIP 在建置環境無法 DNS 解析，未完成線上檔案下載、schema 或數值比對驗收。若官方格式不同，會報錯而非假造資料。
-全部七項成功且其他來源維持前次成功時：雲端 38/53；美國總經主目錄最多 30/43（四項在主目錄、另三項屬金融市場）。剩餘 15 個雲端序列待補；有效性及歷史驗證另計。
-上傳 Commit 後確認 Actions build/deploy 成功。無痕視窗開啟 /data/health.json?v=151c，確認 patch=15.1c，並查看七項 state、source、observation_period 及 reason_counts。
+更新：覆蓋 Repository 根目錄 publish_web.py、official_us.py、test_web.py 三個檔案。
+累積包含 V15.1a/b/c；不要改 .github、GitHub Pages、API Key 或其他設定。
+Commit: V15.1d - Keyless Census and DOL demand indicators
+
+新增 4 個原有序列 ID（不改 HTML 或分析模型）：
+DGORDER：Census M3 官方歷史工作簿 AMDMNO，季調耐久財新訂單，名目百萬美元。
+RRSFS：Census MARTS 季調零售及餐飲總額 / 同月 BLS 季調 CPI-U × 100；1982–84 年價格百萬美元；本地計算，不下載 FRED。歷史長度受 BLS 現有約10年窗口限制；最新一期可能因 CPI 發布較晚而落後名目零售。
+ISRATIO：Census MTIS 官方調整後工作簿 Inventories to Sales Ratios / Total Business；不使用單一產業比率替代。
+ICSA：DOL ETA 公開查詢表單 National / HTML，辨識季調初領失業救濟件數（原 UI 單位人，實際是申請件數），週六日期。約40年查詢窗口；實際覆蓋以結果為準。
+
+官方來源：
+https://www.census.gov/manufacturing/m3/historical/timeseries.html
+https://www.census.gov/manufacturing/m3/historical_data/naicshist.pdf
+https://www.census.gov/retail/marts/www/timeseries.html
+https://www.census.gov/retail/marts/www/adv44X72.txt
+https://www.census.gov/mtis/current/index.html
+https://oui.doleta.gov/unemploy/claims.asp
+https://www.bls.gov/developers/
+
+使用原始官方資料；不變更 FRED/TWSE 公開發布核准清單。各組分開快取、失敗重試；無有效 CPI 不重新發布實質零售；不跨月對齊、不用未季調或其他產業資料替代。健康紀錄 reason_code: demand_m3_missing、demand_retail_missing、demand_mtis_missing、demand_claims_missing、demand_fallback_cache。
+
+驗收：Actions build/deploy 成功後，無痕視窗查看
+https://stevechengh.github.io/macro-research/data/health.json?v=151d
+patch 應為 15.1d（version 仍為 15.0 以維持前端相容）。查看各 ID 的 state、source、observation_period 和 error。若 V15.1c 的 7 項及本次 4 項都取得成功，且之前來源維持正常，雲端 live 42/53、failed 11；否則以實際結果為準。
+
+本地測試：python -m unittest test_reliability test_market_data test_vintage test_web，共 32 項通過。所有 8 組 test_*.js 通過（合成資料）。本地 DNS 無法解析外部來源，並未下載到真實 M3/MTIS 工作簿或 DOL 回傳；官方下載 URL 與 M3 欄位有文件支持，DOL 表單欄位與結果的實際 HTML 仍須 GitHub Actions 驗收，可能需要後續修正。不要把合成測試當作線上資料正確性或經濟模型績效驗證。

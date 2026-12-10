@@ -65,6 +65,13 @@ def build(out, collect=True):
                 g=pending[future]
                 try:direct_results['FED_'+g]=future.result()
                 except Exception as e:direct_results['FED_'+g]=blocked(type(e).__name__)
+        # Four independent keyless demand/labor sources. Retail uses validated BLS CPI.
+        with cf.ThreadPoolExecutor(max_workers=3) as pool:
+            pending={pool.submit(direct.get_demand,g,direct_results.get('BLS')):g for g in direct.DEMAND_GROUPS}
+            for future in cf.as_completed(pending):
+                g=pending[future]
+                try:direct_results['DEMAND_'+g]=future.result()
+                except Exception as e:direct_results['DEMAND_'+g]=blocked(type(e).__name__)
         key=os.getenv('BEA_API_KEY','').strip()
         if key:
             for table in direct.BEA_TABLES:
@@ -80,6 +87,7 @@ def build(out, collect=True):
                 code=direct.FED_MAP[g].get(id,('same-date DGS10 minus DGS2',))[0]
                 item['source']+=' / '+code
                 if item.get('state')=='fallback_cache':item['reason_code']='fed_fallback_cache'
+            if group.startswith('DEMAND_') and item.get('state')=='fallback_cache':item['reason_code']='demand_fallback_cache'
             old=direct_by_id.get(id)
             if not old or (old.get('state') not in ('live','recent_cache') and item.get('state') in ('live','recent_cache')):direct_by_id[id]=item
     # Delete revoked cached series before saving a new Actions cache.
@@ -109,6 +117,10 @@ def build(out, collect=True):
             g='h15' if id=='T10Y2Y' else next(g for g,m in direct.FED_MAP.items() if id in m)
             error=direct_results.get('FED_'+g,{}).get('error','')
             record(path,blocked('FED '+g.upper()+' 官方 XML 未取得或序列驗證失敗。'+(' '+error if error else ''),'fed_xml_missing'))
+        elif id in direct.DEMAND_IDS:
+            g=next(g for g,k in direct.DEMAND_GROUPS.items() if id==k)
+            error=direct_results.get('DEMAND_'+g,{}).get('error','')
+            record(path,blocked(g+' 官方免金鑰資料未取得或欄位驗證失敗。'+(' '+error if error else ''),'demand_'+g.lower()+'_missing'))
         else:record(path,blocked('此序列未啟用公開發布：請核對資料授權及 FRED 使用條款。','not_approved'))
     for group in CONFIG['taiwan_groups']:
         path='tw/'+group+'.json'
@@ -135,7 +147,7 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1c','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1d','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status}
     save(out/'data'/'health.json',health)
     print('Snapshot:',counts, 'Approved US:',len(fred),'Market:',len(twse))
     return health

@@ -251,3 +251,299 @@ def get_fed(group):
             f.seek(0);data=parse_fed_zip(f,group)
         return {'series':data,'source':'Federal Reserve Board / '+FED_LABELS[group]+' (latest revised history)','url':url}
     return rel.cached('US_DIRECT_FED_'+group,loader,True)
+
+# V15.1d: original agency files, not Census API or FRED redistribution.
+CENSUS_M3='https://www.census.gov/manufacturing/m3/prel/historical_data/histshts/naics/naicsnop.xlsx'
+CENSUS_RETAIL='https://www.census.gov/retail/marts/www/adv44X72.txt'
+CENSUS_MTIS='https://www.census.gov/mtis/www/data/text/timeseries1.xlsx'
+DOL_CLAIMS='https://oui.doleta.gov/unemploy/claims.asp'
+DEMAND_IDS={'DGORDER','RRSFS','ISRATIO','ICSA'}
+DEMAND_GROUPS={'M3':'DGORDER','RETAIL':'RRSFS','MTIS':'ISRATIO','CLAIMS':'ICSA'}
+
+
+def _xlsx_rows(raw):
+    """Read data-only cells of ordinary OOXML workbooks with no new dependency."""
+    import io,zipfile,posixpath,xml.etree.ElementTree as ET
+    ns='{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+    rns='{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        if sum(i.file_size for i in z.infolist())>100_000_000:raise ValueError('XLSX expansion limit')
+        def read(name):
+            data=z.read(name)
+            if b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():raise ValueError('Unexpected XML declaration')
+            return ET.fromstring(data)
+        shared=[]
+        if 'xl/sharedStrings.xml' in z.namelist():
+            shared=[''.join(t.text or '' for t in si.iter(ns+'t')) for si in read('xl/sharedStrings.xml').findall(ns+'si')]
+        links={r.attrib['Id']:r.attrib['Target'] for r in read('xl/_rels/workbook.xml.rels') if r.attrib.get('TargetMode')!='External'}
+        for sheet in read('xl/workbook.xml').iter(ns+'sheet'):
+            target=links.get(sheet.attrib.get(rns+'id'))
+            if not target:continue
+            name=target.lstrip('/') if target.startswith('/') else posixpath.normpath(posixpath.join('xl',target))
+            if not name.startswith('xl/worksheets/'):continue
+            rows=[]
+            for r in read(name).iter(ns+'row'):
+                values={}
+                for c in r.findall(ns+'c'):
+                    col=re.match(r'([A-Z]+)',c.attrib.get('r',''))
+                    if not col:continue
+                    j=0
+                    for ch in col[1]:j=j*26+ord(ch)-64
+                    if j>100:continue
+                    v=c.findtext(ns+'v',''); typ=c.attrib.get('t','')
+                    if typ=='s':v=shared[int(v)] if v else ''
+                    elif typ=='inlineStr':v=''.join(t.text or '' for t in c.iter(ns+'t'))
+                    elif typ in ('e','b'):v=''
+                    values[j-1]=v
+                if values:rows.append([values.get(j,'') for j in range(max(values)+1)])
+            yield sheet.attrib['name'], rows
+
+
+def _num(v):
+    import math
+    try:n=float(str(v).strip().replace(',',''))
+    except (ValueError,TypeError):return None
+    return n if math.isfinite(n) else None
+
+
+def _checked(obs, minimum, label):
+    rows=rel.valid_rows(obs)
+    if len(rows)<minimum:raise ValueError(label+' insufficient validated observations')
+    return rows
+
+
+def parse_m3(raw, minimum=24):
+    obs=[]
+    for _,rows in _xlsx_rows(raw):
+        for row in rows:
+            if len(row)<3 or str(row[0]).strip().upper()!='AMDMNO':continue
+            year=str(row[1]).strip()
+            if not re.fullmatch(r'\d{4}',year):continue
+            for month,v in enumerate(row[2:14],1):
+                n=_num(v)
+                if n is not None and 100<=n<=10_000_000:obs.append((f'{year}-{month:02}-01',n))
+    return _checked(obs,minimum,'Census M3 AMDMNO (SA, millions USD)')
+
+
+def parse_nominal_retail(raw, minimum=24):
+    text=raw.decode('utf-8-sig'); obs=[]; started=False
+    lines=text.splitlines()
+    if not any(re.search(r'RETAIL\s*&\s*FOOD\s+SERVICES',s,re.I) for s in lines[:6]):raise ValueError('Retail title mismatch')
+    for s in lines:
+        if re.search(r'SEASONAL\s+FACTORS',s,re.I):break
+        cells=s.split()
+        if cells==['YEAR','JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC']:started=True;continue
+        if not started or not cells or not re.fullmatch(r'\d{4}',cells[0]):continue
+        if len(cells)>13:raise ValueError('Retail unexpected month columns')
+        # Only the current/latest year can have a truncated tail. Interior missing
+        # tokens (NA, N/A, etc.) retain their position and never shift the month.
+        for month,v in enumerate(cells[1:],1):
+            n=_num(v)
+            if n is not None and 1000<=n<=10_000_000:obs.append((f'{cells[0]}-{month:02}-01',n))
+    return _checked(obs,minimum,'Census MARTS total SA')
+
+
+def real_retail(nominal,cpi,minimum=24):
+    # RRSFS-equivalent methodology: millions of 1982-84 CPI-adjusted dollars.
+    # No future fill/interpolation; use only identical observation months.
+    prices=dict(cpi);obs=[]
+    for day,val in nominal:
+        p=prices.get(day)
+        if p is not None and 10<=p<=1000 and val>0:obs.append((day,val*100/p))
+    return _checked(obs,minimum,'Census MARTS / BLS CPI common months')
+
+
+def _month_date(value, year=None):
+    import calendar
+    s=str(value).strip().replace('\xa0',' ')
+    if year is not None:
+        y=str(year).strip();y=y if re.fullmatch(r'\d{4}',y) else ''
+        if y:
+            for i in range(1,13):
+                if s.lower().rstrip('.') in (calendar.month_name[i].lower(),calendar.month_abbr[i].lower(),str(i),f'{i:02}'):
+                    return f'{y}-{i:02}-01'
+    for fmt in ('%Y-%m-%d','%Y-%m','%m/%d/%Y','%m/%Y','%b %Y','%B %Y','%b-%Y','%B-%Y','%b-%y','%B %y','%b %y','%Y %b','%Y %B'):
+        try:return dt.datetime.strptime(s,fmt).date().replace(day=1).isoformat()
+        except ValueError:pass
+    n=_num(s)
+    if n is not None and 33000<=n<=80000:
+        return (dt.date(1899,12,30)+dt.timedelta(days=int(n))).replace(day=1).isoformat()
+    return None
+
+
+def parse_mtis(raw, minimum=24):
+    obs=[]
+    for name,rows in _xlsx_rows(raw):
+        if not re.search(r'inventor.*(?:to|/).*sales.*ratio',name,re.I):continue
+        # Select the total-business column only; not manufacturers or retail.
+        header=None
+        for i,r in enumerate(rows[:35]):
+            for j,v in enumerate(r):
+                if re.sub(r'\s+',' ',str(v).strip()).lower()=='total business':
+                    if header is not None:raise ValueError('Ambiguous MTIS total business column')
+                    header=(i,j)
+        if header is None:continue
+        i,j=header;year=None
+        for r in rows[i+1:]:
+            if len(r)<=j:continue
+            day=None
+            prefix=r[:j]
+            for v in prefix:
+                if re.fullmatch(r'\d{4}',str(v).strip()):year=str(v).strip()
+            # Prefer complete period over a month name paired with a year.
+            for v in prefix:
+                day=_month_date(v)
+                if day:break
+            if not day and year:
+                for v in prefix:
+                    day=_month_date(v,year)
+                    if day:break
+            n=_num(r[j])
+            if day and n is not None and .1<=n<=10:obs.append((day,n))
+    return _checked(obs,minimum,'Census MTIS adjusted total business ratio')
+
+
+def _claims_form(html, today=None):
+    """Discover public form fields instead of hard-coding unknown ASP parameters.
+    Only submit a unique national/HTML query to the original government host.
+    """
+    from html.parser import HTMLParser
+    from urllib.parse import urljoin,urlparse
+    class Form(HTMLParser):
+        def __init__(self):super().__init__(convert_charrefs=True);self.forms=[];self.f=None;self.sel=None;self.opt=None;self.radio=None
+        def handle_starttag(self,t,attrs):
+            a=dict(attrs)
+            if t=='form':self.f={'attrs':a,'inputs':[],'selects':[]};self.forms.append(self.f);self.radio=None
+            elif self.f is not None:
+                if t=='input':
+                    item=dict(a,label='');self.f['inputs'].append(item);self.radio=item if a.get('type','').lower()=='radio' else None
+                elif t=='select':self.sel={'name':a.get('name',''),'options':[]};self.f['selects'].append(self.sel);self.radio=None
+                elif t=='option' and self.sel is not None:self.opt={'value':a.get('value'),'text':''};self.sel['options'].append(self.opt)
+        def handle_data(self,s):
+            if self.opt is not None:self.opt['text']+=s
+            elif self.radio is not None:self.radio['label']+=' '+s
+        def handle_endtag(self,t):
+            if t=='option':self.opt=None
+            elif t=='select':self.sel=None;self.opt=None
+            elif t=='form':self.f=None;self.radio=None
+    p=Form();p.feed(html);matches=[]
+    for f in p.forms:
+        radios=[x for x in f['inputs'] if x.get('type','').lower()=='radio']
+        nat=[x for x in radios if re.search(r'\bnational\b',x['label']+' '+x.get('value',''),re.I)]
+        fmt=[x for x in radios if re.search(r'\bhtml\b',x['label']+' '+x.get('value',''),re.I)]
+        if len(nat)!=1 or len(fmt)!=1:continue
+        years=[]
+        for sel in f['selects']:
+            opts={o['text'].strip():o['value'] if o['value'] is not None else o['text'].strip() for o in sel['options'] if re.fullmatch(r'\d{4}',o['text'].strip())}
+            if len(opts)>5 and sel['name']:years.append((sel['name'],opts))
+        if len(years)!=2:continue
+        # Page order is Beginning Year then Ending Year, verified on agency form.
+        start,end=years;year=(today or dt.date.today()).year
+        sy=str(max(min(map(int,start[1])),year-39));ey=str(max(y for y in map(int,end[1]) if y<=year))
+        if sy not in start[1]:continue
+        fields={x['name']:x.get('value','') for x in f['inputs'] if x.get('name') and x.get('type','').lower()=='hidden'}
+        for x in [nat[0],fmt[0]]:
+            if not x.get('name'):break
+            fields[x['name']]=x.get('value','on')
+        else:
+            fields[start[0]]=start[1][sy];fields[end[0]]=end[1][ey]
+            submits=[x for x in f['inputs'] if x.get('type','').lower()=='submit' and x.get('name')]
+            if len(submits)==1:fields[submits[0]['name']]=submits[0].get('value','')
+            url=urljoin(DOL_CLAIMS,f['attrs'].get('action') or DOL_CLAIMS)
+            if urlparse(url).scheme!='https' or urlparse(url).hostname!='oui.doleta.gov':raise ValueError('Unexpected DOL form target')
+            matches.append((url,f['attrs'].get('method','get').lower(),fields))
+    if len(matches)!=1:raise ValueError('DOL national HTML form not uniquely recognized')
+    return matches[0]
+
+
+def parse_claims_html(html, minimum=52):
+    from html.parser import HTMLParser
+    class Tables(HTMLParser):
+        def __init__(self):super().__init__(convert_charrefs=True);self.stack=[];self.tables=[]
+        def handle_starttag(self,t,attrs):
+            a=dict(attrs)
+            if t=='table':self.stack.append({'rows':[],'r':None,'c':None})
+            elif self.stack:
+                s=self.stack[-1]
+                if t=='tr':s['r']=[]
+                elif t in ('td','th') and s['r'] is not None:s['c']=['',min(30,int(a.get('colspan','1') or 1)),min(20,int(a.get('rowspan','1') or 1))]
+        def handle_data(self,v):
+            if self.stack and self.stack[-1]['c'] is not None:self.stack[-1]['c'][0]+=' '+v
+        def handle_endtag(self,t):
+            if not self.stack:return
+            s=self.stack[-1]
+            if t in ('td','th') and s['c'] is not None and s['r'] is not None:s['r'].append(s['c']);s['c']=None
+            elif t=='tr' and s['r'] is not None:s['rows'].append(s['r']);s['r']=None
+            elif t=='table':self.tables.append(self.stack.pop()['rows'])
+    p=Tables();p.feed(html);candidates=[]
+    for tab in p.tables:
+        grid=[];spans={}
+        for r in tab:
+            cells={j:v for j,(v,remaining) in spans.items()};spans={j:(v,n-1) for j,(v,n) in spans.items() if n>1};j=0
+            for v,width,height in r:
+                while j in cells:j+=1
+                for k in range(j,j+width):
+                    cells[k]=' '.join(v.split());
+                    if height>1:spans[k]=(cells[k],height-1)
+                j+=width
+            grid.append([cells.get(k,'') for k in range(max(cells,default=-1)+1)])
+        # Identify exact SA initial claims and week-ending columns across multirow headers.
+        for i in range(min(15,len(grid))):
+            for depth in (1,2,3):
+                hdr=grid[i:i+depth];n=max(map(len,hdr),default=0)
+                names=[' '.join(dict.fromkeys(r[j].lower() for r in hdr if len(r)>j and r[j])) for j in range(n)]
+                sa=[j for j,s in enumerate(names) if re.search(r'initial\s+claims?',s) and re.search(r'\bsa\b|seasonally\s+adjusted|seasonal\s+adjusted',s) and not re.search(r'\bnsa\b|unadjusted|not\s+seasonally|average|4.week|continued|change|factor',s)]
+                days=[j for j,s in enumerate(names) if re.search(r'week\s*ending|week\s*ended|\bdate\b',s)]
+                if len(sa)!=1 or len(days)!=1:continue
+                obs=[]
+                for r in grid[i+depth:]:
+                    if len(r)<=max(sa[0],days[0]):continue
+                    day=None
+                    for fmt in ('%m/%d/%Y','%m/%d/%y','%Y-%m-%d','%m-%d-%Y','%b %d %Y','%B %d, %Y'):
+                        try:day=dt.datetime.strptime(r[days[0]].strip(),fmt).date();break
+                        except ValueError:pass
+                    v=_num(r[sa[0]])
+                    if day and day.weekday()==5 and v is not None and 1000<=v<=20_000_000 and v.is_integer():obs.append((day.isoformat(),v))
+                rows=rel.valid_rows(obs)
+                if len(rows)>=minimum:candidates.append(rows)
+    if not candidates:raise ValueError('DOL SA initial claims/date columns not recognized')
+    best=max(candidates,key=len)
+    if any(len(c)==len(best) and c!=best for c in candidates):raise ValueError('Ambiguous DOL claims series')
+    # Prevent accepting a state/unadjusted table if the national report layout changes.
+    if len(best)>1 and not any((dt.date.fromisoformat(b[0])-dt.date.fromisoformat(a[0])).days==7 for a,b in zip(best,best[1:])):raise ValueError('DOL missing weekly observations')
+    return best
+
+
+def _get_claims():
+    import http.cookiejar
+    from urllib.parse import urlencode
+    opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    headers={'User-Agent':'MacroResearch/15.1d','Accept':'text/html,*/*'}
+    def request(url,data=None):
+        req=urllib.request.Request(url,data=data,headers=headers)
+        with opener.open(req,timeout=35) as res:raw=res.read(rel.MAX+1)
+        if len(raw)>rel.MAX:raise ValueError('DOL response limit')
+        return raw.decode('utf-8-sig',errors='replace')
+    url,method,fields=_claims_form(request(DOL_CLAIMS));encoded=urlencode(fields)
+    if method=='post':html=request(url,encoded.encode())
+    elif method=='get':html=request(url+('&' if '?' in url else '?')+encoded)
+    else:raise ValueError('Unsupported DOL form method')
+    return parse_claims_html(html)
+
+
+def get_demand(group, bls=None):
+    urls={'M3':CENSUS_M3,'RETAIL':CENSUS_RETAIL,'MTIS':CENSUS_MTIS,'CLAIMS':DOL_CLAIMS}
+    labels={'M3':'U.S. Census Bureau / M3 (AMDMNO, SA, current USD millions)',
+            'RETAIL':'U.S. Census Bureau / MARTS (SA total) + BLS CPI-U (SA), locally deflated, millions of 1982-84 dollars',
+            'MTIS':'U.S. Census Bureau / MTIS adjusted total business inventories/sales ratio',
+            'CLAIMS':'U.S. Department of Labor / ETA national initial claims, SA, week ending Saturday'}
+    def loader():
+        if group=='M3':rows=parse_m3(rel.download(urls[group]))
+        elif group=='MTIS':rows=parse_mtis(rel.download(urls[group]))
+        elif group=='CLAIMS':rows=_get_claims()
+        elif group=='RETAIL':
+            if not bls or bls.get('state') not in ('live','recent_cache') or not bls.get('series',{}).get('CPIAUCSL'):raise ValueError('Valid current BLS CPI required for real retail sales')
+            rows=real_retail(parse_nominal_retail(rel.download(urls[group])),bls['series']['CPIAUCSL'])
+        else:raise ValueError('Unknown demand group')
+        return {'series':{DEMAND_GROUPS[group]:rows},'source':labels[group]+' (latest revised history)','url':urls[group]}
+    return rel.cached('US_DIRECT_DEMAND_'+group,loader,True)
