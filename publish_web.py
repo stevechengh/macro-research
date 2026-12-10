@@ -55,6 +55,9 @@ def build(out, collect=True):
     if collect:
         try: direct_results['BLS']=direct.get_bls()
         except Exception as e: direct_results['BLS']=blocked(type(e).__name__)
+        for freq in direct.BEA_FLAT:
+            try:direct_results['BEA_FLAT_'+freq]=direct.get_bea_flat(freq)
+            except Exception as e:direct_results['BEA_FLAT_'+freq]=blocked(type(e).__name__)
         key=os.getenv('BEA_API_KEY','').strip()
         if key:
             for table in direct.BEA_TABLES:
@@ -62,7 +65,11 @@ def build(out, collect=True):
                 except Exception as e:direct_results[table]=blocked(type(e).__name__)
     direct_by_id={}
     for group,r in direct_results.items():
-        for id,rows in r.get('series',{}).items():direct_by_id[id]={k:v for k,v in r.items() if k!='series'}|{'rows':rows}
+        for id,rows in r.get('series',{}).items():
+            item={k:v for k,v in r.items() if k!='series'}|{'rows':rows}
+            if group.startswith('BEA_FLAT_'):item['source']+=' / '+direct.BEA_FLAT[group[-1]][id][0]
+            old=direct_by_id.get(id)
+            if not old or (old.get('state') not in ('live','recent_cache') and item.get('state') in ('live','recent_cache')):direct_by_id[id]=item
     # Delete revoked cached series before saving a new Actions cache.
     if collect and rel.CACHE.exists():
         for f in rel.CACHE.glob('*.json'):
@@ -71,13 +78,21 @@ def build(out, collect=True):
             if name.startswith('TWSE_') and name[5:].split('_')[0] not in twse:f.unlink()
     def record(path,r):
         r=safe_record(r);save(out/'data'/path,r);status[path]={'state':r.get('state','failed'),'fetched':r.get('fetched',''),'error':r.get('error',''),'reason_code':r.get('reason_code','' if r.get('state') in ('live','recent_cache') else 'source_error'),'observation_count':len(r.get('rows',[])) if 'rows' in r else sum(len(v) for v in r.get('series',{}).values()),'series_ids':sorted(r.get('series',{}))}
+        def period(rows):
+            dates=sorted(x[0] for x in rows if isinstance(x,(list,tuple)) and len(x)>=2 and isinstance(x[0],str))
+            return {'first':dates[0] if dates else '', 'last':dates[-1] if dates else '', 'count':len(dates)}
+        if 'rows' in r:status[path]['observation_period']=period(r['rows'])
+        if 'series' in r:status[path]['series_periods']={k:period(v) for k,v in sorted(r['series'].items())}
     for id in sorted(ALL):
         path='us/'+id+'.json'
         if id in direct_by_id and direct_by_id[id].get('state') in ('live','recent_cache'):record(path,direct_by_id[id])
         elif id in fred:jobs.append((path,lambda id=id:rel.get_fred(id,True)))
         elif id in direct_by_id:record(path,direct_by_id[id])
         elif id in direct.BLS:record(path,blocked('BLS 直接 API 取得失敗或欄位缺漏。','bls_missing'))
-        elif id in direct.BEA_IDS:record(path,blocked('BEA 直接 API 未設定 BEA_API_KEY 或擷取／欄位驗證失敗。','bea_missing' if os.getenv('BEA_API_KEY','').strip() else 'bea_key_not_configured'))
+        elif id in direct.BEA_FLAT_IDS:
+            freq=next(f for f,m in direct.BEA_FLAT.items() if id in m)
+            error=direct_results.get('BEA_FLAT_'+freq,{}).get('error','')
+            record(path,blocked('BEA 免金鑰公開檔案未取得或欄位／單位驗證失敗。'+(' '+error if error else ''),'bea_flat_missing'))
         else:record(path,blocked('此序列未啟用公開發布：請核對資料授權及 FRED 使用條款。','not_approved'))
     for group in CONFIG['taiwan_groups']:
         path='tw/'+group+'.json'
@@ -104,7 +119,7 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1a','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1b','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status}
     save(out/'data'/'health.json',health)
     print('Snapshot:',counts, 'Approved US:',len(fred),'Market:',len(twse))
     return health

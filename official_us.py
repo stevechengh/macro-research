@@ -74,3 +74,66 @@ def get_bea(table,key):
         except Exception as e:raise ValueError('BEA direct request/parse failed: '+type(e).__name__) from None
         return {'series':data,'source':'BEA / NIPA '+table,'url':'https://apps.bea.gov/iTable/'}
     return rel.cached('US_DIRECT_'+table,loader,True)
+
+# BEA NIPA public flat files: series code + frequency, not approximate name matches.
+# Monetary observations are in millions; publish billions to match the existing UI.
+# Fail closed if the source's recent anchor magnitude no longer fits that contract.
+BEA_FLAT_BASE='https://apps.bea.gov/national/Release/TXT/'
+BEA_FLAT={
+ 'Q':{'GDPC1':('A191RX','money'),'GDP':('A191RC','money'),'PCECC96':('DPCERX','money'),
+      'GPDIC1':('A006RX','money'),'EXPGSC1':('A020RX','money'),'IMPGSC1':('A021RX','money'),
+      'GCEC1':('A822RX','money'),'PRFIC1':('A011RX','money'),'SLCEC1':('A829RX','money'),
+      'Y033RX1Q020SBEA':('Y033RX','money'),'Y694RC1Q027SBEA':('Y694RC','money'),
+      'CPROFIT':('A051RC','money')},
+ 'M':{'PCEC96':('DPCERX','money'),'PCEDGC96':('DDURRX','money'),'PCESC96':('DSERRX','money'),
+      'PCEPILFE':('DPCCRG','index'),'DSPIC96':('A067RX','money'),'PSAVERT':('A072RC','percent')}
+}
+BEA_FLAT_IDS={k for m in BEA_FLAT.values() for k in m}
+
+def parse_bea_flat(raw,freq):
+    import csv,io,math
+    mapping=BEA_FLAT[freq]; rev={code:(key,kind) for key,(code,kind) in mapping.items()}
+    # Actual BEA documented flat-file columns: %SeriesCode,Period,Value.
+    reader=csv.reader(io.StringIO(raw.decode('utf-8-sig')))
+    header=[s.strip().lstrip('%').lower() for s in next(reader,[])]
+    if not all(x in header for x in ('seriescode','period','value')):raise ValueError('Unexpected BEA flat-file header')
+    c,p,v=(header.index(x) for x in ('seriescode','period','value'))
+    obs={k:[] for k in mapping}
+    for row in reader:
+        if len(row)<=max(c,p,v):continue
+        hit=rev.get(row[c].strip().upper())
+        if not hit:continue
+        key,kind=hit
+        period=re.fullmatch(r'(\d{4})'+(r'Q([1-4])' if freq=='Q' else r'M(0[1-9]|1[0-2])'),row[p].strip())
+        if not period:continue
+        month=int(period[2]);month=(month-1)*3+1 if freq=='Q' else month
+        try:n=float(row[v].strip().replace(',',''))
+        except ValueError:continue
+        if not math.isfinite(n):continue
+        if kind=='money':n/=1000
+        obs[key].append((f'{period[1]}-{month:02}-01',n))
+    out={k:rel.valid_rows(v) for k,v in obs.items()}
+    # Refuse unit mismatches rather than silently rescaling based on a guessed factor.
+    anchor='GDP' if freq=='Q' else 'PCEC96'
+    a=out[anchor]; lo,hi=(10000,100000) if freq=='Q' else (5000,60000)
+    if len(a)<2 or not lo<=a[-1][1]<=hi:raise ValueError('BEA flat-file anchor missing or monetary unit mismatch (expected millions)')
+    checked={}
+    for key,rows in out.items():
+        if len(rows)<2:continue
+        kind=mapping[key][1];last=rows[-1][1]
+        if kind=='index' and not 40<=last<=400:continue
+        if kind=='percent' and not -30<=last<=70:continue
+        if kind=='money' and not 0<last<=100000:continue
+        checked[key]=rows
+    return checked
+
+def get_bea_flat(freq):
+    url=BEA_FLAT_BASE+'NipaData'+freq+'.txt'
+    def loader():
+        # Full history may exceed the ordinary API download limit; bound separately.
+        req=urllib.request.Request(url,headers={'User-Agent':'MacroResearch/15.1b','Accept':'text/plain,*/*'})
+        limit=120_000_000
+        with urllib.request.urlopen(req,timeout=65) as res:raw=res.read(limit+1)
+        if len(raw)>limit:raise ValueError('BEA flat file exceeds limit')
+        return {'series':parse_bea_flat(raw,freq),'source':'BEA / NIPA public flat file '+freq+' (revised history)','url':url}
+    return rel.cached('US_DIRECT_BEA_FLAT_'+freq,loader,True)
