@@ -1,0 +1,6 @@
+{
+  "fred_candidates": ["UEMPLT5","Y694RC1Q027SBEA","GDP","GDPC1","PCECC96","PCEC96","GPDIC1","Y033RX1Q020SBEA","PAYEMS","UNRATE","ICSA","EXPGSC1","IMPGSC1","DSPIC96","PSAVERT","OPHNFB","ULCNFB","CPIAUCSL","CPILFESL","PCEPILFE","GCEC1","DFF","DGS10","DGS2","T10Y2Y","NFCI","WALCL","CPROFIT","PCEDGC96","DGORDER","PRFIC1","SLCEC1","ISRATIO","DRBLACBS","DRCLACBS","POPTHM","HOANBS","DCOILWTICO","PCESC96","DTWEXBGS","DEXTAUS","RRSFS","USREC"],
+  "taiwan_groups": ["ndc","pmi","gdp","cpi","exp"],
+  "twse_candidates": ["TAIEX","0050","0052","00922","00923","00935","009816"],
+  "note": "Candidates only: review every source's terms, including FRED software-use restrictions, and obtain necessary permission before enabling. Third-party proprietary series not included by default. TWSE requires separate permission."
+}

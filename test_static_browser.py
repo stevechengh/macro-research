@@ -1,0 +1,55 @@
+"""Intercepted static HTTP subpath, synthetic fixtures only. No external HTTP requests."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+import http.server, threading, tempfile, datetime as dt, json, math, re, functools
+import publish_web as pw
+now=dt.datetime.now(dt.timezone.utc); date=now.date(); fetched=now.isoformat()
+
+def rows(freq,id):
+    values=[]
+    for y in range(date.year-12,date.year+1):
+        for m in range(1,13):
+            if freq=='Q' and m not in [1,4,7,10]:continue
+            d=dt.date(y,m,1)
+            if d>=date.replace(day=1):continue
+            n=len(values);v=100+n*.8+math.sin(n/3)*4
+            if id in ('TW_SCORE',):v=28+round(math.sin(n/4)*5)
+            if id in ('TW_PMI','TW_NMI','TW_ORDER'):v=52+math.sin(n/4)*3
+            if id in ('TW_GDP','TW_CONS','TW_INV','TW_CPI','TW_UNEMP','TW_RATE','UNRATE'):v=3+math.sin(n/4)
+            values.append([d.isoformat(),v])
+    if freq in ('D','W'):
+        values=[[(date-dt.timedelta(days=i)).isoformat(),100+(500-i)*.1+math.sin(i/7)] for i in range(500,0,-(7 if freq=='W' else 1))]
+    return values
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp);site=root/'macro-research';pw.build(site,False)
+    html=(site/'index.html').read_text();defs=dict(re.findall(r"\['([A-Z0-9]+)','[^']*','([QMWD])'",html));
+    health=json.loads((site/'data/health.json').read_text());health.update(generated=fetched,counts={'live':67,'failed':0,'fallback_cache':0},approved_fred=['GDPC1'],approved_twse=[]);pw.save(site/'data/health.json',health)
+    for f in (site/'data/us').glob('*.json'):
+        id=f.stem;pw.save(f,{'state':'live','rows':rows(defs.get(id,'D'),id),'source':'SYNTHETIC TEST / 合成資料','fetched':fetched})
+    for g,(_,_,_,ids) in pw.rel.TW_SOURCES.items():pw.save(site/'data/tw'/f'{g}.json',{'state':'live','series':{id:rows('Q' if g in ('gdp','exp') else 'M',id) for id in ids},'source':'SYNTHETIC TEST / 合成資料','fetched':fetched})
+    fixtures={str(f.relative_to(site)):json.loads(f.read_text()) for f in (site/'data').rglob('*.json')}
+    head,script=html.split('<script>',1);head=head.replace('<head>','<head><base href="https://macro.test/macro-research/">',1);script=script.replace('location.','testLocation.')
+    with sync_playwright() as p:
+      b=p.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox'])
+      for c in ('US','TW'):
+        ctx=b.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True);page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.set_default_timeout(15000)
+        prefix='const testLocation={protocol:"https:",hostname:"macro.test",search:"?country='+c+'",hash:"#overview"};const fixtures='+json.dumps(fixtures,ensure_ascii=False)+';let offlineMode=false;let requests=[];window.fetch=async function(url){let p=new URL(url,document.baseURI).pathname;requests.push(p);let x=fixtures[p.replace("/macro-research/","")];return {ok:!!x,status:x?200:404,json:async()=>x,headers:new Headers(offlineMode?{"X-Macro-Offline":"1"}:{})}};'
+        page.set_content(head+'<script>'+prefix+script,wait_until='load');page.wait_for_function('!busy&&!twBusy&&!rxOtherBusy&&rxOtherAttempted',timeout=45000)
+        assert page.evaluate('isWeb&&!isLocal'),errors
+        assert page.evaluate("rxRead('GDPC1').valid&&rxRead('TW_GDP').valid"),page.locator('#rxStatus').inner_text()
+        assert page.locator('#mobileDock').is_visible();assert not page.locator('aside nav').is_visible();assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2'),page.evaluate('[document.documentElement.scrollWidth,innerWidth]')
+        assert page.evaluate("document.querySelector('#btMode option[value=vintage]').disabled")
+        page.evaluate("document.getElementById('webStatus').textContent='合成測試資料｜非真實經濟狀況';document.getElementById('status').textContent='合成測試資料｜僅供畫面驗證'")
+        page.screenshot(path=f'/mnt/data/Macro_Research_v15_mobile_{c}.png')
+        page.locator('#mobileMore').click();assert page.locator('#mobileMenu').is_visible();assert page.locator('#webMenuLinks a[href="#multiCycle"]').is_visible();page.locator('#webMenuClose').click();assert not page.locator('#mobileMenu').is_visible()
+        page.evaluate("testLocation.hash='#linkage';openPage();window.dispatchEvent(new Event('hashchange'))");assert page.locator('#linkage').is_visible();page.wait_for_function('!lkBusy&&lkAttempted',timeout=45000)
+        page.locator('.web-chart-open:visible').first.click();assert page.locator('#webChartDialog').is_visible();page.locator('#webChartClose').click()
+        page.evaluate("testLocation.hash='#overview';openPage();offlineMode=true;country==='TW'?refreshTW():refresh()");page.wait_for_function('!busy&&!twBusy&&!rxOtherBusy',timeout=45000)
+        assert not page.evaluate("rxRead('TW_GDP').valid"), 'offline marked current'
+        assert page.locator('#webOffline').is_visible(),page.locator('#rxStatus').inner_text()
+        assert '離線' in page.locator('#webStatus').inner_text()
+        assert not errors,errors
+        assert page.evaluate("requests.every(r=>r.startsWith('/macro-research/data/'))")
+        ctx.close()
+      b.close()
+print('PASS simulated static US/TW subpath, mobile menu and chart zoom, disabled ALFRED, offline response handling and no live classification. Real service worker navigation requires deployed HTTPS test.')

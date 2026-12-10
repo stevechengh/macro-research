@@ -1,0 +1,8 @@
+<section id="scenario" class="report" hidden>
+ <div class="eyebrow" id="scCountry">SCENARIO RESEARCH</div><h2>未來經濟情境推演</h2><p class="muted">用歷史上相似的經濟環境研究可能的下一步。這不是預測，也不是投資訊號。</p>
+ <div class="sc-hero"><div><small>RESEARCH ANCHOR / 最近共同觀測季度</small><h3 id="scAnchor">等待有效資料</h3><p id="scStatus" role="status"></p></div><div class="sc-control"><label>相似歷史樣本數上限 <select id="scCount"><option>5</option><option selected>8</option><option>12</option></select></label><button id="scExport" disabled>匯出研究證據 JSON</button></div></div>
+ <div id="scPaths"></div><div id="scWatch"></div>
+ <div class="sc-section"><div class="eyebrow">HISTORICAL ANALOGS</div><h3>歷史上最接近的經濟環境</h3><p class="muted">標準化距離越小越相似；不是百分比或衰退機率。樣本相隔至少四季。</p><div id="scMatches"></div><div id="scMatchDetail"></div></div>
+ <div class="sc-section"><div class="eyebrow">EVIDENCE / DATA COVERAGE</div><h3>六項共同季度證據</h3><div id="scEvidence"></div></div>
+ <details><summary>研究方法、公式與限制</summary><p>使用最近已結束且六項資料皆有效的共同季度及前一季；月資料須三個月份完整，取月平均。所有序列均為百分比；年增率與失業率不混淆。各維度取季度水準與較前季的百分點變化，使用歷史候選樣本的標準差縮放（下限 0.25 個百分點），等權均方根距離；不使用目前觀測或後續結果估計尺度。候選需具備連續兩季特徵與後續四季 GDP，且後續全部早於目前共同季度。至少20個候選及5個相隔至少四季的匹配樣本。按距離排序，取5／8／12個上限。</p><p>各期情境 = 目前 GDP 年增率 + 匹配季度後續 GDP 年增率變化的第25、50、75百分位（線性插值）。這些是逐期分位數，不是同一條歷史路徑、信賴區間或預測機率。以共同季度末為起點，並非以今天為起點。比較採目前修訂後資料，歷史發布時間未還原；尺度、樣本數與條件門檻均未經樣本外驗證。政策衝擊、結構轉變等可能使歷史失去參考價值。</p></details>
+</section>

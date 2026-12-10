@@ -1,0 +1,10 @@
+const assert=require('assert'),E=require('./market_engine');
+const asof='2026-12-10';
+assert.throws(()=>E.parseCSV('date,value\n2026-02-30,10\n2026-12-01,20',asof));assert.throws(()=>E.parseCSV('date,value\n2026-12-11,10\n2026-12-01,20',asof));assert.throws(()=>E.parseCSV('date,value\n2026-12-01,10\n2026-12-01,20',asof));assert.throws(()=>E.parseCSV('date,value\n2026-12-01,-1\n2026-12-02,2',asof));
+assert.deepEqual(E.parseCSV('date,value\n2026-12-02,20\n2026-12-01,10',asof),[['2026-12-01',10],['2026-12-02',20]]);
+assert.deepEqual(E.months('2026-01-15',3),['2026-01','2025-12','2025-11','2025-10']);
+assert(Math.abs(E.yoy([['2025-01-01',100],['2026-01-01',110]])[0][1]-10)<1e-9);
+const rows=[['2026-11-10',100],['2026-12-10',90]];
+assert(Math.abs(E.stats(rows,'price',asof,30).change+10)<1e-9);assert.strictEqual(E.stats(rows,'price',asof,30,false).change,null);assert.strictEqual(E.stats(rows,'rate',asof,30).change,-10);assert.strictEqual(E.stats([['2026-11-10',-20],['2026-12-10',90]],'oil',asof,30).change,null);assert.strictEqual(E.stats(rows,'price',asof,90).change,null);assert.strictEqual(E.stats(rows,'price',asof,30).drawdown,null);
+const r=E.sensitivities(-20,-40,8,1,10,-5);assert(Math.abs(r.equity+52)<1e-9);assert.equal(r.bond,-8);assert(Math.abs(r.ntd-4.5)<1e-9);
+console.log('PASS market: strict CSV dates/duplicates, month boundaries, YoY, price/rate changes, negative oil base, missing periods, EPS/PE, duration and FX.');

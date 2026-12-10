@@ -1,0 +1,13 @@
+const assert=require('node:assert/strict'), E=require('./multi_cycle_engine');
+const asof='2026-12-10';
+function months(n=132,f='M',fn=i=>i/10){return Array.from({length:n},(_,i)=>{let d=new Date(Date.UTC(2026, f==='Q'?9:10,1));d.setUTCMonth(d.getUTCMonth()-(n-1-i)*(f==='Q'?3:1));return [d.toISOString().slice(0,10),fn(i)]})}
+const read=(id,rows=months(),freq='M')=>({id,name:id,freq,unit:'%',mode:'level',source:'test',rows,valid:true});let m={id:'x',band:.15};
+let r=E.evidence(m,read('x'),asof,5,'長期');assert.equal(r.state,'up');assert.equal(r.window,'60 月均值 vs 前 60 月均值');assert(Math.abs(r.delta-6)<1e-10);
+assert.equal(E.evidence(m,read('x',months().filter((x,i)=>i!==90)),asof,5,'長期').state,'unknown');assert.equal(E.evidence(m,read('x',months().slice(0,-5)),asof,5,'長期').state,'unknown');assert.equal(E.evidence(m,{...read('x'),valid:false},asof,5,'長期').state,'unknown');assert.equal(E.evidence(m,read('x',months(6,'M',()=>2)),asof,5,'中期').state,'flat');
+let rr=months(6);rr.push(['2026-12-01',10000]);r=E.evidence(m,read('x',rr),asof,5,'中期');assert.equal(r.end,'2026-11-01');assert(r.value<1); // current incomplete month is excluded
+let q=E.evidence(m,read('x',months(42,'Q'),'Q'),asof,5,'長期');assert.equal(q.state,'up');assert(q.end==='2026-07-01'); // excludes current quarter
+let phase={i:3,title:'衰退期候選'};let us=E.evaluate('US',id=>read(id,months(132,'M',i=>id==='PCEPILFE'||id==='CPIAUCSL'?20-i*.1:i*.1)),asof,5,phase);assert.equal(us.axes.length,6);assert.equal(us.axes[0].label,'衰退期候選');assert.equal(us.axes[1].label,'效率增速改善');assert(us.notes.some(n=>n.includes('中期收縮')));assert.equal(us.axes[3].label,'通膨漲幅降溫');
+let tw=E.evaluate('TW',id=>id.endsWith('_DIRECT')?null:read(id),asof,5,null);assert.equal(tw.axes[1].label,'僅有輔助證據');assert.equal(tw.axes[2].kind,'unknown');assert.equal(tw.axes[5].kind,'unknown');assert.equal(tw.axes[0].label,'景氣待確認');
+let conflict=E.evaluate('US',id=>read(id,months(132,'M',i=>id==='PCEPILFE'?-i:i)),asof,5,null);assert.equal(conflict.axes[3].kind,'mixed');let diff=E.evaluate('US',id=>read(id,id==='PCEPILFE'?months().slice(0,-1):months()),asof,5,null);assert.equal(diff.axes[3].kind,'unknown');
+assert.deepEqual(E.parseManual('TW_PROD_DIRECT','date,value\n2026-10-01,100\n2026-11-01,101',asof),[['2026-10-01',100],['2026-11-01',101]]);for(const s of ['date,value\n2026-10-01,0\n2026-11-01,1','date,value\n2026-10-01,1\n2026-10-01,2','date,value\n2026-02-30,1\n2026-11-01,2','date,value\n2026-10-01,1\n2027-01-01,2'])assert.throws(()=>E.parseManual('TW_PROD_DIRECT',s,asof));
+console.log('PASS V10: complete comparison windows, gaps, stale, current-period exclusion, direction disagreement, Taiwan proxy guard, manual CSV validation, cross-cycle notes');

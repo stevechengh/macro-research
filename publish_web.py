@@ -1,0 +1,105 @@
+"""Build static site using permitted data only. Never publish raw cache or secrets."""
+import argparse, concurrent.futures as cf, datetime as dt, json, os, pathlib, shutil, re
+import reliability as rel
+import market_data as market
+import official_us as direct
+ROOT=pathlib.Path(__file__).resolve().parent
+CONFIG=json.loads((ROOT/'web_config.json').read_text())
+ALL=set(re.findall(r"\['([A-Z0-9]+)','",(ROOT/'index.html').read_text(encoding='utf-8'))) | market.FRED_IDS
+# FRED/third-party rights may restrict automated retrieval, software use and redistribution.
+# The operator must affirm authorization for the actual list, not merely availability of a URL.
+def approved(var, candidates):
+    val=os.getenv(var,'').strip()
+    if val=='APPROVED_CANDIDATES': return set(candidates)
+    requested={s.strip() for s in val.split(',') if s.strip()}
+    if not requested<=set(candidates): raise ValueError('Invalid approved list: '+var)
+    return requested
+
+def save(p,j):
+    p.parent.mkdir(parents=True,exist_ok=True)
+    p.write_text(json.dumps(j,ensure_ascii=False,separators=(',',':'),allow_nan=False),encoding='utf-8')
+
+def blocked(reason):return {'state':'failed','error':reason,'attempted':rel.iso()}
+
+def safe_record(r):
+    # Whitelist public fields; errors come from fixed network locations (no secrets).
+    out={k:r[k] for k in ('rows','series','source','url','fetched','attempted','state','error','symbol','month') if k in r}
+    return out
+
+def months(n=13):
+    d=dt.date.today(); x=d.year*12+d.month-1
+    return [f'{(x-i)//12:04}-{(x-i)%12+1:02}' for i in range(n)]
+
+def build(out, collect=True):
+    out=pathlib.Path(out).resolve()
+    if out==ROOT or ROOT in out.parents and out.name not in ('_site','site_test'):raise ValueError('Use _site or site_test for build output')
+    if out.exists():
+        if not (out/'data'/'health.json').is_file(): raise ValueError('Refusing to overwrite a non-build directory')
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    for name in ('index.html','manifest.webmanifest','sw.js','icon-192.png','icon-512.png','apple-touch-icon.png'):
+        shutil.copy2(ROOT/name,out/name)
+    (out/'.nojekyll').touch()
+    fred=approved('FRED_APPROVED_SERIES',CONFIG['fred_candidates']) if collect else set()
+    twse=approved('TWSE_APPROVED_SYMBOLS',CONFIG['twse_candidates']) if collect else set()
+    status={};jobs=[]
+    direct_results={}
+    if collect:
+        try: direct_results['BLS']=direct.get_bls()
+        except Exception as e: direct_results['BLS']=blocked(type(e).__name__)
+        key=os.getenv('BEA_API_KEY','').strip()
+        if key:
+            for table in direct.BEA_TABLES:
+                try:direct_results[table]=direct.get_bea(table,key)
+                except Exception as e:direct_results[table]=blocked(type(e).__name__)
+    direct_by_id={}
+    for group,r in direct_results.items():
+        for id,rows in r.get('series',{}).items():direct_by_id[id]={k:v for k,v in r.items() if k!='series'}|{'rows':rows}
+    # Delete revoked cached series before saving a new Actions cache.
+    if collect and rel.CACHE.exists():
+        for f in rel.CACHE.glob('*.json'):
+            name=f.stem
+            if name.startswith('US_') and not name.startswith('US_DIRECT_') and name[3:] not in fred:f.unlink()
+            if name.startswith('TWSE_') and name[5:].split('_')[0] not in twse:f.unlink()
+    def record(path,r):
+        r=safe_record(r);save(out/'data'/path,r);status[path]={'state':r.get('state','failed'),'fetched':r.get('fetched',''),'error':r.get('error','')}
+    for id in sorted(ALL):
+        path='us/'+id+'.json'
+        if id in direct_by_id and direct_by_id[id].get('state') in ('live','recent_cache'):record(path,direct_by_id[id])
+        elif id in fred:jobs.append((path,lambda id=id:rel.get_fred(id,True)))
+        elif id in direct_by_id:record(path,direct_by_id[id])
+        elif id in direct.BLS:record(path,blocked('BLS 直接 API 取得失敗或欄位缺漏。'))
+        elif id in direct.BEA_IDS:record(path,blocked('BEA 直接 API 未設定 BEA_API_KEY 或擷取／欄位驗證失敗。'))
+        else:record(path,blocked('此序列未啟用公開發布：請核對資料授權及 FRED 使用條款。'))
+    for group in CONFIG['taiwan_groups']:
+        path='tw/'+group+'.json'
+        if collect:jobs.append((path,lambda g=group:rel.get_tw(g,True)))
+        else:record(path,blocked('離線空白建置，未連線擷取。'))
+    for symbol in sorted(twse):
+        for month in months():
+            path='market/'+symbol+'/'+month+'.json';jobs.append((path,lambda s=symbol,m=month:market.get_twse(s,m,True)))
+    # Small concurrency; market requests sequential to avoid overloading TWSE.
+    with cf.ThreadPoolExecutor(max_workers=3) as pool:
+        futures={pool.submit(loader):path for path,loader in jobs if not path.startswith('market/')}
+        for future in cf.as_completed(futures):
+            path=futures[future]
+            try:r=future.result()
+            except Exception as e:r=blocked(type(e).__name__)
+            if path.startswith('us/'):
+                id=path.split('/')[-1].removesuffix('.json');r=dict(r,source=r.get('source','FRED / CSV')+' · '+id+'（原始機構見指標說明）')
+            record(path,r)
+    for path,loader in jobs:
+        if path.startswith('market/'):
+            import time
+            try:r=loader()
+            except Exception as e:r=blocked(type(e).__name__)
+            record(path,r);time.sleep(.7)
+    counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
+    # The build time is not the observation or last success time.
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'counts':counts,'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status}
+    save(out/'data'/'health.json',health)
+    print('Snapshot:',counts, 'Approved US:',len(fred),'Market:',len(twse))
+    return health
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('--output',default=str(ROOT/'_site'));p.add_argument('--empty',action='store_true',help='No network; only application shell and explicit missing statuses');a=p.parse_args();build(a.output,not a.empty)

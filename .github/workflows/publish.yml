@@ -1,0 +1,54 @@
+name: Macro Research - update and deploy
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */4 * * *'
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: macro-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/configure-pages@v5
+      - uses: actions/cache@v4
+        with:
+          path: cache
+          key: macro-v15-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            macro-v15-
+      - name: Test engines (synthetic)
+        run: |
+          for f in test_*.js; do node "$f"; done
+          python -m unittest test_reliability test_market_data test_vintage test_web
+      - name: Collect approved sources and build static site
+        env:
+          BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
+          FRED_APPROVED_SERIES: ${{ vars.FRED_APPROVED_SERIES }}
+          TWSE_APPROVED_SYMBOLS: ${{ vars.TWSE_APPROVED_SYMBOLS }}
+        run: python publish_web.py
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
