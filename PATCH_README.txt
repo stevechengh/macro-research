@@ -1,28 +1,33 @@
-Macro Research V15.1d | 美國需求與就業領先指標補強
+Macro Research V15.1e | Taiwan structural economic data
+======================================================
+適用原 V15.0 / V15.1a–d，累積美國資料修正。GitHub Pages 與 workflow 設定不變，不需 API Key。
 
-更新：覆蓋 Repository 根目錄 publish_web.py、official_us.py、test_web.py 三個檔案。
-累積包含 V15.1a/b/c；不要改 .github、GitHub Pages、API Key 或其他設定。
-Commit: V15.1d - Keyless Census and DOL demand indicators
+部署：解壓後將以下 9 個檔案上傳至 repository 根目錄（不是 web/），同名覆蓋；official_tw.py 是新增檔案。PATCH_README.txt 不必上傳。
+  publish_web.py
+  official_us.py
+  official_tw.py
+  reliability.py
+  web_config.json
+  index.html
+  multi_cycle_engine.js
+  test_web.py
+  test_static_browser.py
+Commit: V15.1e - Taiwan structural data and series audit
+Actions build/deploy 成功後，用無痕視窗打開 data/health.json?v=151e，確認 patch=15.1e，首頁雲端快照也顯示 patch。服務相容版號仍為 15.0。
 
-新增 4 個原有序列 ID（不改 HTML 或分析模型）：
-DGORDER：Census M3 官方歷史工作簿 AMDMNO，季調耐久財新訂單，名目百萬美元。
-RRSFS：Census MARTS 季調零售及餐飲總額 / 同月 BLS 季調 CPI-U × 100；1982–84 年價格百萬美元；本地計算，不下載 FRED。歷史長度受 BLS 現有約10年窗口限制；最新一期可能因 CPI 發布較晚而落後名目零售。
-ISRATIO：Census MTIS 官方調整後工作簿 Inventories to Sales Ratios / Total Business；不使用單一產業比率替代。
-ICSA：DOL ETA 公開查詢表單 National / HTML，辨識季調初領失業救濟件數（原 UI 單位人，實際是申請件數），週六日期。約40年查詢窗口；實際覆蓋以結果為準。
+新增自動來源（線上待驗證）
+- tw/population.json: TW_POP_DIRECT, TW_WORKAGE_DIRECT 原始戶籍人口人數（前端計算年增率）；TW_OLD_SHARE 65歲以上占總人口百分比；TW_DEP_RATIO (0–14+65歲以上)/15–64*100。MOI 14224 官方歷史月資料查詢；排除年度、縣市、性別分列、未結束月，檢查全國量級及年齡加總。若查詢回傳版面不同或不足24月，拒絕發布。資料是戶籍人口非實際勞動力。
+- tw/productivity.json: TW_PROD_DIRECT 主計總處薪資與生產力統計月報表20，製造業受僱者按產量勞動生產力原始指數；前端算年增率。
+- tw/hours.json: TW_HOURS_DIRECT 月報表5，製造業受僱員工每人每月總工時（小時），前端算年增率。非總體工時。
+- tw/exp.json: 新增 TW_GOV_DIRECT，原本的 GDP 支出 XML 中明確標示實質年增率的政府消費，不含全部政府投資，不再換算年增率。
+- 月報動態尋找最新已結束月份的官方 ODS 表，解析嚴格，排除年度列；不使用 PDF OCR、不拼接不同基期的指數。
 
-官方來源：
-https://www.census.gov/manufacturing/m3/historical/timeseries.html
-https://www.census.gov/manufacturing/m3/historical_data/naicshist.pdf
-https://www.census.gov/retail/marts/www/timeseries.html
-https://www.census.gov/retail/marts/www/adv44X72.txt
-https://www.census.gov/mtis/current/index.html
-https://oui.doleta.gov/unemploy/claims.asp
-https://www.bls.gov/developers/
+來源：
+https://data.gov.tw/dataset/14224
+https://www.stat.gov.tw/News_Content.aspx?n=2723&s=105081
+https://data.gov.tw/dataset/6801
 
-使用原始官方資料；不變更 FRED/TWSE 公開發布核准清單。各組分開快取、失敗重試；無有效 CPI 不重新發布實質零售；不跨月對齊、不用未季調或其他產業資料替代。健康紀錄 reason_code: demand_m3_missing、demand_retail_missing、demand_mtis_missing、demand_claims_missing、demand_fallback_cache。
+台灣既有20項 + 新增7項 = 27個研究序列，尚非全部可用。health.json 新增 taiwan_series_audit：逐項資料頻率、預期原始單位、筆數、首末期、缺漏期數、近期觀測與已結束期別、合理範圍異常數（有限度檢查）。各資料集亦有 missing_series。這些是格式/合理性診斷，不能取代官方數值核對。有效自動來源優先於 CSV 手動備援；缺少同比基準的最新月份不再標示有效。長期比較需完整兩段資料，不足則停止分類。
 
-驗收：Actions build/deploy 成功後，無痕視窗查看
-https://stevechengh.github.io/macro-research/data/health.json?v=151d
-patch 應為 15.1d（version 仍為 15.0 以維持前端相容）。查看各 ID 的 state、source、observation_period 和 error。若 V15.1c 的 7 項及本次 4 項都取得成功，且之前來源維持正常，雲端 live 42/53、failed 11；否則以實際結果為準。
-
-本地測試：python -m unittest test_reliability test_market_data test_vintage test_web，共 32 項通過。所有 8 組 test_*.js 通過（合成資料）。本地 DNS 無法解析外部來源，並未下載到真實 M3/MTIS 工作簿或 DOL 回傳；官方下載 URL 與 M3 欄位有文件支持，DOL 表單欄位與結果的實際 HTML 仍須 GitHub Actions 驗收，可能需要後續修正。不要把合成測試當作線上資料正確性或經濟模型績效驗證。
+驗收：37項 Python unittest、8組 JS engine、Chromium 模擬靜態子路徑與手機雙國測試通過。測試只用合成資料。建置環境 DNS 不能連線 MOI/DGBAS，實際 CSV/ODS 格式、歷史長度、數值及授權適用情況需 GitHub 線上驗證。現有20項也尚未逐筆與原始來源核對。出口商品明細、對美出口、AI專屬需求、完整台灣產業統計不在本版完成範圍。
+如果全部 V15.1c/d 和新台灣三組來源成功，雲端快照預期45/56組（不含另外啟用市場代號），原 exp 已存在；此非保證值。台灣首頁最大27/27，有效數可能因過期或缺少同比而較低。

@@ -40,7 +40,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert page.locator('#mobileDock').is_visible();assert not page.locator('aside nav').is_visible();assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2'),page.evaluate('[document.documentElement.scrollWidth,innerWidth]')
         assert page.evaluate("document.querySelector('#btMode option[value=vintage]').disabled")
         page.evaluate("document.getElementById('webStatus').textContent='合成測試資料｜非真實經濟狀況';document.getElementById('status').textContent='合成測試資料｜僅供畫面驗證'")
-        page.screenshot(path=f'/mnt/data/Macro_Research_v15_mobile_{c}.png')
+        
+        if c=='TW':
+            assert page.evaluate("twDefs.length===27 && twDefs.every(d=>twValid(d))"),page.locator('#countryStatus').inner_text()
+            assert page.evaluate("mcRead('TW_PROD_DIRECT').valid && !mcRead('TW_PROD_DIRECT').manual && mcRead('TW_WORKAGE_DIRECT').valid && mcRead('TW_GOV_DIRECT').valid")
+            assert page.evaluate("requests.some(r=>r.endsWith('/data/tw/population.json')) && requests.some(r=>r.endsWith('/data/tw/productivity.json')) && requests.some(r=>r.endsWith('/data/tw/hours.json'))")
+            page.evaluate("testLocation.hash='#multiCycle';openPage();window.dispatchEvent(new Event('hashchange'));mcSelected=2;mcRender()")
+            assert page.locator('#multiCycle').is_visible()
+            assert '老年人口占比' in page.locator('#mcDetail').inner_text()
+            # no persistent screenshot in regression tests
+            page.evaluate("testLocation.hash='#overview';openPage();window.dispatchEvent(new Event('hashchange'))")
         page.locator('#mobileMore').click();assert page.locator('#mobileMenu').is_visible();assert page.locator('#webMenuLinks a[href="#multiCycle"]').is_visible();page.locator('#webMenuClose').click();assert not page.locator('#mobileMenu').is_visible()
         page.evaluate("testLocation.hash='#linkage';openPage();window.dispatchEvent(new Event('hashchange'))");assert page.locator('#linkage').is_visible();page.wait_for_function('!lkBusy&&lkAttempted',timeout=45000)
         page.locator('.web-chart-open:visible').first.click();assert page.locator('#webChartDialog').is_visible();page.locator('#webChartClose').click()

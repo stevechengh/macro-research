@@ -53,7 +53,7 @@ class WebTests(DemandStub):
  def test_flat_publish_no_key(self):
   rows=[['2023-01-01',22000],['2023-04-01',22100]]
   with tempfile.TemporaryDirectory() as t, patch.dict(os.environ,{'BEA_API_KEY':'','FRED_APPROVED_SERIES':'','TWSE_APPROVED_SYMBOLS':''}), patch.object(p.direct,'get_bls',return_value={'state':'failed'}), patch.object(p.direct,'get_bea_flat',side_effect=[{'state':'live','series':{'GDPC1':rows},'source':'BEA test'},{'state':'failed','error':'timeout'}]), patch.object(p.rel,'get_tw',return_value={'state':'failed'}), patch.object(p.rel,'CACHE',pathlib.Path(t)/'cache'):
-   out=pathlib.Path(t)/'site';h=p.build(out);self.assertEqual(h['patch'],'15.1d');self.assertEqual(h['sources']['us/GDPC1.json']['state'],'live');self.assertEqual(h['sources']['us/GDPC1.json']['observation_period']['last'],'2023-04-01');self.assertEqual(h['sources']['us/PCEC96.json']['reason_code'],'bea_flat_missing');self.assertEqual(h['sources']['us/SP500.json']['reason_code'],'not_approved')
+   out=pathlib.Path(t)/'site';h=p.build(out);self.assertEqual(h['patch'],'15.1e');self.assertEqual(h['sources']['us/GDPC1.json']['state'],'live');self.assertEqual(h['sources']['us/GDPC1.json']['observation_period']['last'],'2023-04-01');self.assertEqual(h['sources']['us/PCEC96.json']['reason_code'],'bea_flat_missing');self.assertEqual(h['sources']['us/SP500.json']['reason_code'],'not_approved')
 def fed_fixture(group, *, missing=None, bad_unit=None, duplicate=False):
     from xml.sax.saxutils import quoteattr
     d=p.direct; out=['<frb:Root xmlns:frb="urn:fed" xmlns:kf="urn:series">']
@@ -95,7 +95,7 @@ class FedTests(DemandStub):
  def test_publish_fed_no_key(self):
   def fake(g):return {'state':'live','source':'Fed fixture','series':p.direct.parse_fed_xml(io.BytesIO(fed_fixture(g)),g)}
   with tempfile.TemporaryDirectory() as t, patch.dict(os.environ,{'BEA_API_KEY':'','FRED_APPROVED_SERIES':'','TWSE_APPROVED_SYMBOLS':''}),patch.object(p.direct,'get_bls',return_value={'state':'failed'}),patch.object(p.direct,'get_bea_flat',return_value={'state':'failed'}),patch.object(p.direct,'get_fed',side_effect=fake),patch.object(p.rel,'get_tw',return_value={'state':'failed'}),patch.object(p.rel,'CACHE',pathlib.Path(t)/'cache'),patch.object(p.rel,'get_fred') as fred:
-   h=p.build(pathlib.Path(t)/'site');self.assertEqual(h['patch'],'15.1d');self.assertEqual(h['counts']['live'],7);fred.assert_not_called()
+   h=p.build(pathlib.Path(t)/'site');self.assertEqual(h['patch'],'15.1e');self.assertEqual(h['counts']['live'],7);fred.assert_not_called()
    for key in p.direct.FED_IDS:self.assertEqual(h['sources']['us/'+key+'.json']['state'],'live')
    self.assertEqual(h['sources']['us/SP500.json']['reason_code'],'not_approved')
  def test_fed_failure_and_cache(self):
@@ -162,9 +162,57 @@ class NewDemandTests(unittest.TestCase):
    if g=='CLAIMS':return {'state':'failed','error':'fixture timeout'}
    return {'state':'fallback_cache' if g=='MTIS' else 'live','source':'fixture','series':{p.direct.DEMAND_GROUPS[g]:[['2023-01-01',1],['2023-02-01',2]]}}
   with tempfile.TemporaryDirectory() as t,patch.dict(os.environ,{'BEA_API_KEY':'','FRED_APPROVED_SERIES':'','TWSE_APPROVED_SYMBOLS':''}),patch.object(p.direct,'get_bls',return_value={'state':'failed'}),patch.object(p.direct,'get_bea_flat',return_value={'state':'failed'}),patch.object(p.direct,'get_fed',return_value={'state':'failed'}),patch.object(p.direct,'get_demand',side_effect=fake),patch.object(p.rel,'get_tw',return_value={'state':'failed'}),patch.object(p.rel,'CACHE',pathlib.Path(t)/'cache'),patch.object(p.rel,'get_fred') as fred:
-   h=p.build(pathlib.Path(t)/'site');self.assertEqual(h['patch'],'15.1d');self.assertEqual(h['counts']['live'],2);self.assertEqual(h['sources']['us/ISRATIO.json']['reason_code'],'demand_fallback_cache');self.assertEqual(h['sources']['us/ICSA.json']['reason_code'],'demand_claims_missing');fred.assert_not_called()
+   h=p.build(pathlib.Path(t)/'site');self.assertEqual(h['patch'],'15.1e');self.assertEqual(h['counts']['live'],2);self.assertEqual(h['sources']['us/ISRATIO.json']['reason_code'],'demand_fallback_cache');self.assertEqual(h['sources']['us/ICSA.json']['reason_code'],'demand_claims_missing');fred.assert_not_called()
  def test_retail_cache_protection(self):
   with patch.object(p.rel,'cached',side_effect=lambda key,loader,force:loader()):
    with self.assertRaises(ValueError):p.direct.get_demand('RETAIL',{'state':'fallback_cache','series':{'CPIAUCSL':[['2023-01-01',300]]}})
+
+
+class Taiwan15eTests(DemandStub):
+ def population_fixture(self, corrupt=False):
+  from datetime import date
+  data=['統計年月,區域別,人口數,幼年人口_0至14歲_統計,工作年齡人口_15至64歲_統計,老年人口_65歲以上_統計']
+  for y in (111,112,113):
+   for m in range(1,13):
+    data.append(f'{y}/{m:02},全國,23000000,3000000,16000000,4000000' if not corrupt else f'{y}/{m:02},全國,22000000,3000000,16000000,4000000')
+    data.append(f'{y}/{m:02},台北市,2300000,300000,1600000,400000')
+  return '\n'.join(data).encode()
+ def test_population(self):
+  import official_tw as t
+  r=t.population_csv(self.population_fixture());self.assertEqual(len(r['TW_POP_DIRECT']),36);self.assertEqual(r['TW_WORKAGE_DIRECT'][0],['2022-01-01',16000000]);self.assertAlmostEqual(r['TW_OLD_SHARE'][0][1],400/23);self.assertAlmostEqual(r['TW_DEP_RATIO'][0][1],43.75)
+  with self.assertRaises(ValueError):t.population_csv(self.population_fixture(True))
+  with self.assertRaises(ValueError):t.population_csv(self.population_fixture().replace('全國'.encode(),'新北市'.encode()))
+ def ods_fixture(self,group):
+  import official_tw as t
+  from xml.sax.saxutils import escape
+  no,title,key=t.TABLES[group]
+  def row(cells):return '<table:table-row>'+''.join('<table:table-cell><text:p>'+escape(str(v))+'</text:p></table:table-cell>' for v in cells)+'</table:table-row>'
+  rows=[row([title]),row(['年','月','製造業','電子零組件製造業'])]
+  for y in (111,112,113):
+   rows.append(row([str(y)+'年','','999','99'])) # annual row must be excluded
+   for m in range(1,13):rows.append(row(['',str(m)+'月',100+m,250]))
+  b=io.BytesIO()
+  with zipfile.ZipFile(b,'w') as z:z.writestr('content.xml','<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table>'+''.join(rows)+'</table:table></office:spreadsheet></office:body></office:document-content>')
+  return b.getvalue()
+ def test_payroll(self):
+  import official_tw as t
+  for group,key in [('productivity','TW_PROD_DIRECT'),('hours','TW_HOURS_DIRECT')]:
+   r=t.payroll_rows(self.ods_fixture(group),group);self.assertEqual(len(r[key]),36);self.assertEqual(r[key][0],['2022-01-01',101]);self.assertEqual(r[key][-1],['2024-12-01',112])
+  with self.assertRaises(ValueError):t.payroll_rows(self.ods_fixture('hours'),'productivity')
+ def test_links(self):
+  import official_tw as t
+  html='<a href="/News_Content.aspx?s=100">113年9月薪資與生產力統計月報</a><a href="/News_Content.aspx?s=101">113年10月薪資與生產力統計月報</a>'
+  self.assertTrue(t.latest_payroll(html.encode()).endswith('s=101'))
+  self.assertEqual(t.table_link('<a href="https://ws.dgbas.gov.tw/a/表20.ods">(ODS)</a>'.encode(),t.PAYROLL_PAGE,20),'https://ws.dgbas.gov.tw/a/%E8%A1%A820.ods')
+  with self.assertRaises(ValueError):t.table_link('<a href="https://example.org/a/表20.ods">(ODS)</a>'.encode(),t.PAYROLL_PAGE,20)
+ def test_government(self):
+  data='<Root>'+''.join(f'<row><Item>{item}</Item><TIME_PERIOD>2023Q{q}</TIME_PERIOD><TYPE>{typ}</TYPE><Item_VALUE>{v}</Item_VALUE></row>' for item,typ in [('政府消費(連鎖實質值)','年增率(%)'),('政府消費(當期價格)','年增率(%)'),('政府消費(連鎖實質值)預測','年增率(%)')] for q,v in [(1,1),(2,2)])+'</Root>'
+  self.assertEqual(p.rel.dgbas(data.encode(),'exp')['TW_GOV_DIRECT'],[['2023-01-01',1],['2023-04-01',2]])
+ def test_new_groups_publication_audit(self):
+  import official_tw as t
+  pop=t.population_csv(self.population_fixture())
+  def fake(g,force):return {'state':'live','series':pop,'source':'MOI fixture'} if g=='population' else {'state':'failed','error':'fixture'}
+  with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{'BEA_API_KEY':'','FRED_APPROVED_SERIES':'','TWSE_APPROVED_SYMBOLS':''}),patch.object(p.direct,'get_bls',return_value={'state':'failed'}),patch.object(p.direct,'get_bea_flat',return_value={'state':'failed'}),patch.object(p.direct,'get_fed',return_value={'state':'failed'}),patch.object(p.rel,'get_tw',side_effect=fake),patch.object(p.rel,'CACHE',pathlib.Path(d)/'cache'):
+   out=pathlib.Path(d)/'site';h=p.build(out);self.assertEqual(h['patch'],'15.1e');self.assertEqual(len(h['taiwan_series_audit']),27);self.assertEqual(h['taiwan_series_audit']['TW_POP_DIRECT']['count'],36);self.assertEqual(h['taiwan_series_audit']['TW_POP_DIRECT']['missing_periods'],0);self.assertEqual(h['taiwan_series_audit']['TW_PROD_DIRECT']['state'],'missing');self.assertTrue((out/'data/tw/population.json').exists());self.assertTrue((out/'data/tw/hours.json').exists())
 
 if __name__=='__main__':unittest.main()

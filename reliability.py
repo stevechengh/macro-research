@@ -144,15 +144,25 @@ def dgbas(raw,kind):
         if kind=='cpi' and item.startswith('總指數') and '年增率' in typ:key='TW_CPI'
         if kind=='exp' and '年增率' in typ and ('實質' in item or '實質' in typ or '連鎖' in item or '連鎖' in typ):
             if '民間消費' in item:key='TW_CONS'
+            elif '政府消費' in item:key='TW_GOV_DIRECT'
             elif '固定資本形成' in item and '民間' not in item:key='TW_INV'
         if key:groups.setdefault(key,[]).append((d,r['item_value']))
     result={k:valid_rows(v) for k,v in groups.items()}; result={k:v for k,v in result.items() if len(v)>=2}
     if not result:raise ValueError('DGBAS XML: expected explicit item / type / period not recognized')
     return result
 
-TW_SOURCES={'ndc':(NDC,ndc_zip,'國發會 / 景氣指標及燈號',list(NDC_FIELDS)), 'pmi':(PMI,lambda r:csv_tw(r,{'TW_PMI':'PMI','TW_NMI':'NMI'}),'國發會 / PMI、NMI',['TW_PMI','TW_NMI']), 'gdp':(GDP,lambda r:dgbas(r,'gdp'),'主計總處 / GDP',['TW_GDP']), 'cpi':(CPI,lambda r:dgbas(r,'cpi'),'主計總處 / CPI',['TW_CPI']), 'exp':(EXP,lambda r:dgbas(r,'exp'),'主計總處 / GDP 支出',['TW_CONS','TW_INV'])}
+TW_SOURCES={'ndc':(NDC,ndc_zip,'國發會 / 景氣指標及燈號',list(NDC_FIELDS)), 'pmi':(PMI,lambda r:csv_tw(r,{'TW_PMI':'PMI','TW_NMI':'NMI'}),'國發會 / PMI、NMI',['TW_PMI','TW_NMI']), 'gdp':(GDP,lambda r:dgbas(r,'gdp'),'主計總處 / GDP',['TW_GDP']), 'cpi':(CPI,lambda r:dgbas(r,'cpi'),'主計總處 / CPI',['TW_CPI']), 'exp':(EXP,lambda r:dgbas(r,'exp'),'主計總處 / GDP 支出',['TW_CONS','TW_INV','TW_GOV_DIRECT'])}
 
+# Keep new group names in the existing local API whitelist as well.
+TW_SOURCES.update({
+    'population': ('https://data.gov.tw/dataset/14224',None,'內政部', ['TW_POP_DIRECT','TW_WORKAGE_DIRECT','TW_OLD_SHARE','TW_DEP_RATIO']),
+    'productivity': ('https://www.stat.gov.tw/News_Content.aspx?n=2723&s=105081',None,'主計總處',['TW_PROD_DIRECT']),
+    'hours': ('https://www.stat.gov.tw/News_Content.aspx?n=2723&s=105081',None,'主計總處',['TW_HOURS_DIRECT']),
+})
 def get_tw(group,force=False):
+    if group in ('population','productivity','hours'):
+        import official_tw
+        return official_tw.get(group,force)
     url,parser,source,ids=TW_SOURCES[group]
     result=cached('TW_'+group,lambda:{'series':parser(download(url)),'source':source,'url':url},force)
     return result

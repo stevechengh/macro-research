@@ -103,6 +103,22 @@ def build(out, collect=True):
             return {'first':dates[0] if dates else '', 'last':dates[-1] if dates else '', 'count':len(dates)}
         if 'rows' in r:status[path]['observation_period']=period(r['rows'])
         if 'series' in r:status[path]['series_periods']={k:period(v) for k,v in sorted(r['series'].items())}
+        if path.startswith('tw/'):
+            group=path.split('/')[-1].removesuffix('.json'); expected=rel.TW_SOURCES[group][3]
+            present=r.get('series',{}); audit={}
+            for k in expected:
+                vals=present.get(k,[]); dates=[dt.date.fromisoformat(x[0]) for x in vals]; freq='Q' if group in ('gdp','exp') else 'M'; step=3 if freq=='Q' else 1
+                periods=[d.year*12+d.month-1 for d in dates]; gaps=sum(max(0,(b-a)//step-1) for a,b in zip(periods,periods[1:])); valid=bool(dates) and 0 <= (dt.date.today()-dates[-1]).days <= (180 if freq=='Q' else 90)
+                # These are sanity screens, not independent confirmation of source units.
+                percent_ids={'TW_GDP','TW_CONS','TW_INV','TW_GOV_DIRECT','TW_CPI','TW_UNEMP','TW_RATE','TW_OLD_SHARE','TW_DEP_RATIO'}
+                index_ids={'TW_LEAD','TW_COIN','TW_IP','TW_COST','TW_ORDER','TW_PMI','TW_NMI','TW_STOCK','TW_PROD_DIRECT'}
+                raw_unit='%' if k in percent_ids else 'index' if k in index_ids else 'people' if k in ('TW_POP_DIRECT','TW_WORKAGE_DIRECT') else 'hours' if k=='TW_HOURS_DIRECT' else 'points' if k=='TW_SCORE' else 'source nominal amount'
+                bounds={'TW_SCORE':(9,45),'TW_PMI':(0,100),'TW_NMI':(0,100),'TW_ORDER':(0,100),'TW_UNEMP':(0,100),'TW_OLD_SHARE':(0,100),'TW_DEP_RATIO':(0,300),'TW_POP_DIRECT':(15000000,30000000),'TW_WORKAGE_DIRECT':(6000000,26000000),'TW_PROD_DIRECT':(10,500),'TW_HOURS_DIRECT':(20,350)}
+                lo,hi=bounds.get(k,(-float('inf'),float('inf'))); outside=sum(not lo<=float(x[1])<=hi for x in vals)
+                current_period=dt.date.today().year*12+dt.date.today().month-1; completed=bool(periods) and periods[-1]//step<current_period//step
+                audit[k]={'expected_raw_unit':raw_unit,'range_outliers':outside,'latest_period_completed':completed,'frequency':freq,'count':len(vals),'first':dates[0].isoformat() if dates else '', 'last':dates[-1].isoformat() if dates else '', 'missing_periods':gaps,'recent_observation':valid,'state':r.get('state','failed') if vals else 'missing'}
+            status[path]['series_audit']=audit
+            status[path]['missing_series']=sorted(set(expected)-set(present))
     for id in sorted(ALL):
         path='us/'+id+'.json'
         if id in direct_by_id and direct_by_id[id].get('state') in ('live','recent_cache'):record(path,direct_by_id[id])
@@ -147,7 +163,7 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1d','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1e','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
     save(out/'data'/'health.json',health)
     print('Snapshot:',counts, 'Approved US:',len(fred),'Market:',len(twse))
     return health

@@ -12,11 +12,11 @@ const catalog={US:[
  {id:'fiscal',name:'政府支出與政策背景',scale:'中期',why:'政府消費與投資是 GDP 的一部分；支出增加不等於財政立場放鬆。',next:'搭配稅收、移轉支付及赤字資料判斷財政立場。',metrics:[S('GCEC1','實質政府消費及投資'),S('SLCEC1','州與地方支出')]}
 ],TW:[
  {id:'business',name:'總體景氣',scale:'中期',why:'內需、出口與生產共同影響台灣景氣。',next:'比較出口、內需、領先與同時指標。',metrics:[S('TW_GDP','產出'),S('TW_CONS','需求'),S('TW_EXPORT','名目外需'),S('TW_IP','工業生產'),S('TW_LEAD','領先指標','level',.1)]},
- {id:'productivity',name:'生產力與效率',scale:'長期',why:'製造業投入與成本可提供線索；不能替代全體勞動生產力。',next:'補入主計總處勞動生產力直接序列，確認效率是否改善。',metrics:[S('TW_PROD_DIRECT','製造業直接效率（手動來源）'),S('TW_COST','製造業單位成本'),S('TW_INV','實質固定資本形成'),S('TW_SEMI','名目設備進口')]},
- {id:'population',name:'人口與勞動供給',scale:'長期',why:'高齡化及工作年齡人口變化屬於結構因素；失業率不是人口指標。',next:'補入內政部全國 15–64 歲人口及總人口。',metrics:[S('TW_WORKAGE_DIRECT','工作年齡人口（手動來源）','level',.05),S('TW_POP_DIRECT','總人口（手動來源）','level',.05),S('TW_UNEMP','失業率（輔助）')]},
+ {id:'productivity',name:'生產力與效率',scale:'長期',why:'製造業投入與成本可提供線索；不能替代全體勞動生產力。',next:'觀察主計總處勞動生產力與工時，確認效率是否改善。',metrics:[S('TW_PROD_DIRECT','製造業直接效率'),S('TW_HOURS_DIRECT','每人月工時'),S('TW_COST','製造業單位成本'),S('TW_INV','實質固定資本形成'),S('TW_SEMI','名目設備進口')]},
+ {id:'population',name:'人口與勞動供給',scale:'長期',why:'高齡化及工作年齡人口變化屬於結構因素；失業率不是人口指標。',next:'觀察全國15–64歲戶籍人口、總人口與扶養比。',metrics:[S('TW_WORKAGE_DIRECT','工作年齡人口','level',.05),S('TW_POP_DIRECT','總人口','level',.05),S('TW_OLD_SHARE','老年人口占比','level',.1),S('TW_DEP_RATIO','扶養比','level',.1),S('TW_UNEMP','失業率（輔助）')]},
  {id:'inflation',name:'通膨環境',scale:'中期',why:'台灣 CPI 反映消費價格，製造成本與進口價格亦可能影響物價。',next:'追蹤 CPI 及製造業成本；核心 CPI 尚待接入。',metrics:[S('TW_CPI','整體物價'),S('TW_COST','製造業單位成本'),{...S('TW_CPI_LONG','長期整體通膨'),dataId:'TW_CPI',horizon:'長期'}]},
  {id:'finance',name:'利率與金融條件',scale:'短中期',why:'銀行放款利率與貨幣供給是不同面向，不可直接視為信用緊縮或寬鬆。',next:'補充央行政策利率、匯率及信用條件。',metrics:[S('TW_RATE','銀行新承做放款利率','level',.1),S('TW_M1B','貨幣增速')]},
- {id:'fiscal',name:'政府支出與政策背景',scale:'中期',why:'政府消費與投資支撐總需求的程度須有直接數據。',next:'補入主計總處實質政府消費年增率；仍需其他財政資料。',metrics:[S('TW_GOV_DIRECT','實質政府消費（手動來源）')]}
+ {id:'fiscal',name:'政府支出與政策背景',scale:'中期',why:'政府消費與投資支撐總需求的程度須有直接數據。',next:'觀察實質政府消費年增率；仍需其他財政資料。',metrics:[S('TW_GOV_DIRECT','實質政府消費')]}
 ]};
 const dateOK=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
 const month=d=>+d.slice(0,4)*12+ +d.slice(5,7)-1;
@@ -43,7 +43,7 @@ const known=e=>e&&e.state!=='unknown';
 function assessAxis(a,items,country,phase){let get=id=>items.find(e=>e.id===id),k=id=>known(get(id)),st=id=>get(id)?.state, label='資料不足',kind='unknown',text='缺少足夠直接證據，暫不作方向判定。';
  const set=(l,t,s)=>{label=l;kind=t;text=s};
  if(a.id==='business'){if(phase&&phase.i>=0)set(phase.title,'neutral','沿用 V8 景氣狀態機的候選階段。下方均值比較僅作補充，不重算分期。');else set('景氣待確認','unknown','V8 模型尚未取得足夠證據；不能由單一指標決定景氣。')}
- if(a.id==='productivity'){let id=country==='US'?'OPHNFB':'TW_PROD_DIRECT';if(k(id)){let e=get(id);set(st(id)==='up'?'效率增速改善':st(id)==='down'?'效率增速放緩':'效率增速大致持平',st(id),'直接勞動生產力的兩段均值比較。'+(country==='TW'?'僅製造業、手動來源。':'僅非農商業部門。'));}else if(items.some(known))set('僅有輔助證據','unknown','設備投入或單位成本不等於生產力，不能判定效率循環。')}
+ if(a.id==='productivity'){let id=country==='US'?'OPHNFB':'TW_PROD_DIRECT';if(k(id)){let e=get(id);set(st(id)==='up'?'效率增速改善':st(id)==='down'?'效率增速放緩':'效率增速大致持平',st(id),'直接勞動生產力的兩段均值比較。'+(country==='TW'?'僅製造業；來源見各項證據。':'僅非農商業部門。'));}else if(items.some(known))set('僅有輔助證據','unknown','設備投入或單位成本不等於生產力，不能判定效率循環。')}
  if(a.id==='population'){let id=country==='US'?'LFWA64TTUSM647S':'TW_WORKAGE_DIRECT';if(k(id)){let e=get(id);set(e.value<0?'工作年齡人口平均負成長':e.value>0?'工作年齡人口平均正成長':'工作年齡人口平均持平',e.value<0?'down':e.value>0?'up':'flat','比較工作年齡人口年增率均值；'+(st(id)==='down'?'增速較前段放緩。':st(id)==='up'?'增速較前段改善。':'增速變化不明顯。')+' 不代表實際勞動力或長期 GDP 必然同向。') }}
  if(a.id==='inflation'){let id=country==='US'?'PCEPILFE':'TW_CPI',id2=country==='US'?'CPIAUCSL':null;if(k(id)&&(!id2||k(id2))){let e=get(id);if(id2&&get(id2).end.slice(0,7)!==e.end.slice(0,7))set('物價期間未對齊','unknown','核心與整體物價的比較期不同，保留各自證據。');else if(id2&&st(id)!==st(id2))set('物價方向不一致','mixed','核心與整體物價的比較方向不同，需檢查價格結構。');else set(e.value<0?'平均物價負成長':st(id)==='down'?'通膨漲幅降溫':st(id)==='up'?'通膨漲幅升溫':'通膨漲幅大致持平',st(id),'比較物價年增率的兩段均值；'+(country==='TW'?'僅整體 CPI，非核心通膨。':'核心 PCE 與 CPI 方向一致。')+' 漲幅下降不等於價格下降。')}}
  if(a.id==='finance'){if(country==='US'&&k('NFCI')&&k('BAMLH0A0HYM2')){let a1=get('NFCI'),a2=get('BAMLH0A0HYM2');if(a1.end.slice(0,7)!==a2.end.slice(0,7))set('金融資料期間未對齊','unknown','信用利差與金融情勢的完整月份不同。');else if(a1.state!==a2.state)set('金融訊號不一致','mixed','信用利差與金融情勢未同步。');else set(a1.state==='up'?'金融條件相對轉緊':a1.state==='down'?'金融條件相對改善':'金融條件變化不明顯',a1.state,'觀察金融情勢與高收益信用利差的月均值方向；相對變化不代表絕對寬鬆或緊縮。') }else if(country==='TW'&&k('TW_RATE'))set(st('TW_RATE')==='up'?'銀行新貸利率上升':st('TW_RATE')==='down'?'銀行新貸利率下降':'銀行新貸利率大致持平',st('TW_RATE'),'僅銀行借貸成本，M1B 為補充；未建立整體金融條件指數。')}
