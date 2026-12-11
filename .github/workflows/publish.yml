@@ -29,12 +29,18 @@ jobs:
           restore-keys: |
             macro-v15-
       - name: Recover missing valuation caches from verified archive (optional)
+        env:
+          GOODINFO_PUBLIC_ARCHIVE_AUTHORIZED: ${{ vars.GOODINFO_PUBLIC_ARCHIVE_AUTHORIZED }}
+          GOODINFO_INPUT_MODE: ${{ vars.GOODINFO_INPUT_MODE }}
         if: vars.MACRO_LONG_TERM_ARCHIVE == 'true'
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -f cache/FSC_TAIEX_pe.json && -f cache/FSC_TAIEX_index.json && -f cache/TWSE_TAIEX_DAILY.json ]]; then exit 0; fi
+          mode="${GOODINFO_INPUT_MODE:-web}"
+          if [[ -f cache/FSC_TAIEX_pe.json && -f cache/FSC_TAIEX_index.json && -f cache/TWSE_TAIEX_DAILY.json ]]; then
+            if [[ "${GOODINFO_PUBLIC_ARCHIVE_AUTHORIZED,,}" != true || ( -f "cache/GOODINFO_AUTH_MONTH_${mode}.json" && -f "cache/GOODINFO_AUTH_DATE_${mode}.json" ) ]]; then exit 0; fi
+          fi
           branch=macro-vintage-archive
           refs=$(git ls-remote --heads origin "refs/heads/$branch")
           if [[ -z "$refs" ]]; then exit 0; fi
@@ -46,10 +52,12 @@ jobs:
       - name: Test engines (synthetic)
         run: |
           for f in test_*.js; do node "$f"; done
-          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation test_release_acceptance test_investment_decision test_valuation_river test_workspace_ui
+          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation test_release_acceptance test_investment_decision test_valuation_river test_workspace_ui test_goodinfo_valuation
       - name: Collect approved sources and build static site
         env:
           MACRO_LONG_TERM_ARCHIVE: ${{ vars.MACRO_LONG_TERM_ARCHIVE }}
+          GOODINFO_PUBLIC_ARCHIVE_AUTHORIZED: ${{ vars.GOODINFO_PUBLIC_ARCHIVE_AUTHORIZED }}
+          GOODINFO_INPUT_MODE: ${{ vars.GOODINFO_INPUT_MODE }}
           BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
           FRED_APPROVED_SERIES: ${{ vars.FRED_APPROVED_SERIES }}
           TWSE_APPROVED_SYMBOLS: ${{ vars.TWSE_APPROVED_SYMBOLS }}
