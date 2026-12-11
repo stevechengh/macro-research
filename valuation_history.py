@@ -80,7 +80,7 @@ def restore_inputs(doc):
     if doc.get('schema_version') not in (1,2,3):raise ValueError('unsupported archive valuation schema')
     # Validate exact metadata, dates, numeric records and duplicate constraints.
     import os,goodinfo_valuation as gi
-    permitted=os.getenv(gi.FLAG,'').lower()=='true'
+    permitted=False  # V16.1g: never restore Goodinfo into the independent source cache
     tv.evaluate(doc if permitted else {k:v for k,v in doc.items() if k!='goodinfo'},dt.datetime.now(tv.TZ_TW).isoformat())
     items=[]
     for k in tv.SOURCES:

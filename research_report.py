@@ -151,7 +151,7 @@ class Extract(HTMLParser):
 
 def render(report, status):
     raw=_render_original(report, status)
-    if report.get('patch') in ('16.1e','16.1f'):
+    if report.get('patch') in ('16.1e','16.1f','16.1g'):
         from workspace_ui import theme_static
         return theme_static(raw)
     return raw

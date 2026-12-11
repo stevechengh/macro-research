@@ -1,10 +1,10 @@
-"""V16.1f integrated document workspace. Presentation only, no model logic.
+"""V16.1g integrated document workspace. Presentation only, no model logic.
 The original published research document remains byte-for-byte available for model verification.
 Home and static reports use shadow roots to isolate their styles/IDs from the legacy engine.
 """
 import html,re
 
-VERSION='16.1f'
+VERSION='16.1g'
 THEME='''
 :host,body{color-scheme:dark;color:#e8f1ff;background:#091320;font:14px/1.65 system-ui,"Microsoft JhengHei",sans-serif;--accent:#70dced;--muted:#a0b4cb;--line:#2b4159}
 a{color:#79d9ef;text-decoration:none}a:hover{text-decoration:underline}button,input,select{font:inherit;color:#e8f1ff;background:#14263a;border:1px solid #38536d;border-radius:8px;padding:8px 10px}button{cursor:pointer}a:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #78ddef;outline-offset:3px}small,.muted,.sub{color:#a0b4cb}h1,h2,h3{color:#eaf4ff}section,article{background:linear-gradient(145deg,#132438,#101d2e);border:1px solid #2a4058;border-radius:14px;box-shadow:0 10px 25px #0002}th,td{border-color:#2a4058!important}th{color:#adc3d9}summary{color:#83dff0}.positive,.ok,td.PASS{color:#78e5b3}.negative,.adverse,td.FAIL{color:#ffa6a6}td.WARN,td.BLOCKED{color:#f9cb8d}.pill{border-color:#345069;color:#b9e2fa}code{overflow-wrap:anywhere}nav a{display:inline-block;margin:3px 14px 3px 0}*[hidden]{display:none!important}main{min-width:0}p,li,td{overflow-wrap:anywhere} @media print{:host,body{color-scheme:light!important;background:white!important;color:#172536!important}section,article{background:white!important;box-shadow:none!important;border-color:#b4c2cd!important}h1,h2,h3,small,.muted,.sub,th{color:#172536!important}a{color:#14568b!important}}
@@ -25,7 +25,7 @@ body[data-mr-view=research]>aside{position:static;inset:auto;width:auto;margin:0
 ICONS={'home':'M3 10l9-7 9 7v10h-6v-6H9v6H3z','valuation':'M3 19V5m0 14h18M6 14l4-4 4 3 6-7','reasons':'M3 12h4l3-7 4 14 3-7h4','us':'M3 5h18v14H3zM3 9h18M3 13h18M9 5v8','tw':'M3 5h18v14H3zM3 12h18M10 5v7','report':'M6 3h9l4 4v14H6zM9 11h7M9 15h7','qa':'M12 3l8 4v6c0 4-4 7-8 8-4-1-8-4-8-8V7zM8 12l3 3 5-6'}
 def rail():
     entries=[('home','#home','資產配置總覽'),('valuation','#home-valuation','台股估值河流圖'),('reasons','#home-reasons','決策理由與條件'),('us','?country=US#overview','美國經濟研究'),('tw','?country=TW#overview','台灣經濟研究'),('report','#report','完整研究報告'),('qa','#acceptance','版本驗收中心')]
-    return '<div id="mr-rail"><div class="mr-brand"><span class="mr-logo">MR</span><div><strong>Macro Research</strong><small>COMMAND CENTER · V16.1f</small></div></div><div class="mr-links">'+''.join(('<div class="mr-label">研究工作台 / WORKSPACE</div>' if k=='us' else '<div class="mr-label">投資決策 / OVERVIEW</div>' if k=='home' else '')+f'<a data-mr-route="{k}" href="{u}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{ICONS[k]}"/></svg>{n}</a>' for k,u,n in entries)+'</div><div class="mr-foot">正式模型 K2 · 統一研究策略<br>非即時交易訊號<a href="verification_bundle.zip" download>↓ 下載完整驗收 ZIP</a></div></div>'
+    return '<div id="mr-rail"><div class="mr-brand"><span class="mr-logo">MR</span><div><strong>Macro Research</strong><small>COMMAND CENTER · V16.1g</small></div></div><div class="mr-links">'+''.join(('<div class="mr-label">研究工作台 / WORKSPACE</div>' if k=='us' else '<div class="mr-label">投資決策 / OVERVIEW</div>' if k=='home' else '')+f'<a data-mr-route="{k}" href="{u}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{ICONS[k]}"/></svg>{n}</a>' for k,u,n in entries)+'</div><div class="mr-foot">正式模型 K2 · 統一研究策略<br>非即時交易訊號<a href="verification_bundle.zip" download>↓ 下載完整驗收 ZIP</a></div></div>'
 
 def theme_static(doc):
     """Keep all content and export IDs unchanged. Style is part of deterministic report HTML."""
@@ -36,7 +36,7 @@ ROUTER=r'''(()=>{
 const home=document.getElementById('mr-home-host'), pane=document.getElementById('mr-static-host');
 const root=home.shadowRoot||home.attachShadow({mode:'open'});if(!root.childNodes.length){const t=home.querySelector('template');if(t)root.append(t.content.cloneNode(true));}
 const staticRoot=pane.shadowRoot||pane.attachShadow({mode:'open'});
-const generated=document.body.dataset.generated, patch='16.1f';let serial=0, loaded='', lastCheck=0, checking=false, researchStarted=false;
+const generated=document.body.dataset.generated, patch='16.1g';let serial=0, loaded='', lastCheck=0, checking=false, researchStarted=false;
 function startResearch(){if(researchStarted)return;researchStarted=true;const src=document.getElementById('mr-research-engine');const js=document.createElement('script');js.textContent=src.textContent;document.body.append(js);}
 const $=id=>root.getElementById(id);
 function hideDecision(message){root.querySelectorAll('.live').forEach(n=>n.hidden=true);const el=$('snapshot-status');el.className='warn';el.textContent=message;}
@@ -65,7 +65,7 @@ def compose(home_html,research,generated,decision=None):
         scripts.append(m.group(2));return ''
     content=re.sub(r'<script([^>]*)>(.*?)</script>',take,content,flags=re.S)
     content=content.replace('<section><div class="eyebrow">TAIEX VALUATION','<section id="home-valuation"><div class="eyebrow">TAIEX VALUATION',1).replace('<div class="split" style="margin-top:14px">','<div id="home-reasons" class="split" style="margin-top:14px">',1)
-    content=content.replace('<h1>資產配置決策中心</h1>','<div class="section-heading"><div><small class="eyebrow">MARKET INTELLIGENCE / INVESTMENT COMMAND</small><h1>資產配置決策中心</h1></div><small class="market-line"><i class="mark"></i> 發布快照 · V16.1f</small></div>',1)
+    content=content.replace('<h1>資產配置決策中心</h1>','<div class="section-heading"><div><small class="eyebrow">MARKET INTELLIGENCE / INVESTMENT COMMAND</small><h1>資產配置決策中心</h1></div><small class="market-line"><i class="mark"></i> 發布快照 · V16.1g</small></div>',1)
     # Keep the river chart prominent: its current/history metadata sits alongside on wide screens.
     # Match deterministic output from decision_dashboard rather than searching arbitrary source HTML.
     start=content.find('<div class="valnums">',content.find('id="home-valuation"'))
