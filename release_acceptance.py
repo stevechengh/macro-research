@@ -4,12 +4,13 @@ from pathlib import Path
 from prediction_archive import encoded,read
 import model_identity as mi
 
-PATCH='16.0-rc1'
+PATCH='16.1'
+SUPPORTED=('16.0-rc1','16.1')
 
 def build(h,q,m,l,rr,receipt,market):
     checks=[]
     def add(id,status,detail):checks.append({'id':id,'status':status,'detail':detail})
-    same=all(x.get('patch')==PATCH and x.get('generated')==h.get('generated') for x in (q,m,l,rr,receipt))
+    patch=h.get('patch');same=patch in SUPPORTED and all(x.get('patch')==patch and x.get('generated')==h.get('generated') for x in (q,m,l,rr,receipt))
     add('snapshot','PASS' if same else 'FAIL','同一次發布的資料、模型、報告及封存確認')
     add('publisher_qa','FAIL' if q['counts']['FAIL'] else 'PASS','發布端無 FAIL；不代表全部 QA 完成')
     add('report',rr['status'],'新版證據式報告及條件驗證')
@@ -30,14 +31,20 @@ def build(h,q,m,l,rr,receipt,market):
     add('full_site','NOT_TESTED','真實 HTTPS / 排程 / PWA / 全站原有文字需外部驗收')
     add('etf_total_return','NOT_TESTED','未取得已授權且獨立核實的 ETF 含息報酬資料')
     add('causal_validity','NOT_TESTED','經濟因果、情境預測及跨國傳導仍為研究假設')
+    if patch=='16.1':
+        d=next((c for c in q['checks'] if c['id']=='QA-05.4'),{})
+        v=next((c for c in q['checks'] if c['id']=='QA-06.3'),{})
+        add('investment_decision',d.get('status','BLOCKED'),'統一配置規則與資料追溯；未驗證投資報酬')
+        add('taiex_valuation',v.get('status','WARN'),'月資料估值；缺資料不調整配置')
     critical={'snapshot','publisher_qa','report','model_identity','model_protection','workflow','market_arithmetic'}
+    if patch=='16.1':critical.add('investment_decision')
     tech='FAIL' if any(x['status']=='FAIL' for x in checks) else 'BLOCKED' if any(x['status']!='PASS' for x in checks if x['id'] in critical) else 'PASS'
-    return {'schema_version':1,'patch':PATCH,'generated':h['generated'],'software_gate':tech,'release_gate':'FAIL' if tech=='FAIL' else 'REVIEW_REQUIRED' if tech=='PASS' and archived else 'BLOCKED','economic_certification':'BLOCKED','production_model':'K2','promotion_gate':'BLOCKED','checks':checks,'archive_status':status,'workflow_finalized':final,'market':market,'model_identity':ident,'scope':'RC engineering gate only; no automatic stable release or economic certification; archive and data rights require operator review'}
+    return {'schema_version':1,'patch':patch,'generated':h['generated'],'software_gate':tech,'release_gate':'FAIL' if tech=='FAIL' else 'REVIEW_REQUIRED' if tech=='PASS' and archived else 'BLOCKED','economic_certification':'BLOCKED','production_model':'K2','promotion_gate':'BLOCKED','checks':checks,'archive_status':status,'workflow_finalized':final,'market':market,'model_identity':ident,'scope':'RC engineering gate only; no automatic stable release or economic certification; archive and data rights require operator review'}
 
 def render(r):
     e=lambda x:html.escape(str(x),quote=True)
     rows=''.join(f'<tr><th scope="row">{e(x["id"])}</th><td class="{e(x["status"])}">{e(x["status"])}</td><td>{e(x["detail"])}</td></tr>' for x in r['checks'])
-    return '<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Macro Research · Release Acceptance</title><style>body{font:16px/1.6 system-ui,sans-serif;color:#172b40;background:#f5f7fa;margin:0}main{max-width:960px;margin:auto;padding:20px}a{color:#135ea1}h1{font-size:28px}section{background:white;border:1px solid #dce3eb;border-radius:12px;padding:16px;margin:16px 0}table{width:100%;border-collapse:collapse;overflow-wrap:anywhere}th,td{text-align:left;padding:10px 6px;border-bottom:1px solid #dce3eb;vertical-align:top}td.PASS{color:#17663a}td.FAIL{color:#b32626}td.BLOCKED,td.WARN{color:#8a5200}@media(max-width:550px){main{padding:10px}th,td{font-size:13px;padding:6px 3px}}</style><main><nav><a href="index.html">返回首頁</a> · <a href="research_report.html">研究報告</a> · <a href="verification_bundle.zip" download>完整驗收 ZIP</a></nav><h1>V16.0 RC1｜版本驗收中心</h1><p>發布 '+e(r['generated'])+' · 此頁為發布時快照，非即時外部驗證。</p><section><h2>工程驗收：'+e(r['software_gate'])+'</h2><p>正式發布：'+e(r['release_gate'])+' ｜ 經濟模型認證：BLOCKED ｜ 正式模型 K2</p><p>研究模型尚未取得獨立前瞻驗證，不允許自動升級。</p></section><section><h2>驗收明細</h2><table><thead><tr><th>項目</th><th>狀態</th><th>說明</th></tr></thead><tbody>'+rows+'</tbody></table></section><p><a href="data/release_acceptance.json">結構化驗收結果</a> · <a href="data/archive_receipt.json">封存確認</a></p></main></html>'
+    return '<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Macro Research · Release Acceptance</title><style>body{font:16px/1.6 system-ui,sans-serif;color:#172b40;background:#f5f7fa;margin:0}main{max-width:960px;margin:auto;padding:20px}a{color:#135ea1}h1{font-size:28px}section{background:white;border:1px solid #dce3eb;border-radius:12px;padding:16px;margin:16px 0}table{width:100%;border-collapse:collapse;overflow-wrap:anywhere}th,td{text-align:left;padding:10px 6px;border-bottom:1px solid #dce3eb;vertical-align:top}td.PASS{color:#17663a}td.FAIL{color:#b32626}td.BLOCKED,td.WARN{color:#8a5200}@media(max-width:550px){main{padding:10px}th,td{font-size:13px;padding:6px 3px}}</style><main><nav><a href="index.html">返回首頁</a> · <a href="research_report.html">研究報告</a> · <a href="verification_bundle.zip" download>完整驗收 ZIP</a></nav><h1>'+('V16.0 RC1' if r['patch']=='16.0-rc1' else 'V'+e(r['patch']))+'｜版本驗收中心</h1><p>發布 '+e(r['generated'])+' · 此頁為發布時快照，非即時外部驗證。</p><section><h2>工程驗收：'+e(r['software_gate'])+'</h2><p>正式發布：'+e(r['release_gate'])+' ｜ 經濟模型認證：BLOCKED ｜ 正式模型 K2</p><p>研究模型尚未取得獨立前瞻驗證，不允許自動升級。</p></section><section><h2>驗收明細</h2><table><thead><tr><th>項目</th><th>狀態</th><th>說明</th></tr></thead><tbody>'+rows+'</tbody></table></section><p><a href="data/release_acceptance.json">結構化驗收結果</a> · <a href="data/archive_receipt.json">封存確認</a></p></main></html>'
 
 def publish(site):
     site=Path(site);d=site/'data';args=[read(d/(n+'.json')) for n in ('health','qa','model_validation','prediction_ledger','research_report_qa','archive_receipt','market_verification')];r=build(*args)

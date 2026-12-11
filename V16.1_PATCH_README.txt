@@ -1,0 +1,30 @@
+Macro Research V16.1 — Investment Decision Dashboard
+適用基礎：V16.0 RC1。只覆蓋此 ZIP 內的檔案，保留所有其他 RC1 檔案。
+
+部署
+1. 解壓縮到原本 macro-research Repository 根目錄。確認 .github/workflows/publish.yml 確實被覆蓋（根目錄 publish.yml 僅為參考副本）。
+2. 建議 Commit: V16.1 - Unified investment dashboard and TAIEX valuation
+3. 等 GitHub Actions 完成 build、archive（可選）、finalize release acceptance、deploy。
+4. 首頁 https://stevechengh.github.io/macro-research/ ，驗收下載 /verification_bundle.zip 。若首頁仍顯示舊版，先確認 Actions 版本、強制重新整理或清除舊站點快取。
+5. 無新 Secrets、API Key 或額外 Python 套件。原本 MACRO_LONG_TERM_ARCHIVE 依資料授權與自身需求維持原設定。
+
+設計
+- 原始碼 index.html 保留原有核心引擎及研究介面；publish_web.py 先完成既有模型與報告，再將其原樣複製到 _site/research.html，並產生新的 _site/index.html。此為 GitHub Pages 靜態發布首頁，不改 start.bat 本機服務。
+- 新首頁：統一策略、股票/債券/現金參考配置、美台景氣、信用壓力代理、台股估值、判斷原因、策略調整條件；詳細研究、QA、封存功能保留。
+- 不新增宏觀指標、VIX、信用利差、個人風險設定或持股資料。核心模型 K2 及 V15.3b/c/d 候選不改；Model Identity 與 RC1 保持一致。
+- 以目前合格的實體經濟研究證據、3M風險、銀行逾期率6月差、既有CPI與核心CPI年增率的3月差作統一研究決策。信用逾期代理不是市場信用利差或情緒。
+- 配置基準：復甦80/15/5、成長75/15/10、成長與通膨壓力45/30/25、收縮30/45/25、分歧60/25/15。估值調整：+10/+5/0/-10/-20pp。為保守保護，分歧/收縮/過熱、信用未知/壓力、衝擊時不允許低估值帶來正向調整；缺少市場信用/情緒，股票上限80%；逾期資料不足上限60%；逾期壓力或衝擊上限40%。分歧時避免強買賣；核心資料不足不產生比例。債券及現金按各情境基準的剩餘比例分配，債券取最接近5個百分點。全部為未經投資報酬實證的研究政策，不構成個人化建議，也不推薦特定債券久期。
+- 首頁僅在連線且 health.json 與投資決策 JSON 同版本/同發布時間，24小時內時顯示當次配置；離線或不同版本不顯示新配置。原有研究功能維持，SW 分別保存首頁與研究頁面。
+
+唯一新增資料：TAIEX 估值
+- 證期局 t24 https://data.gov.tw/dataset/104039 （本益比）及 t30 https://data.gov.tw/dataset/104142 （台灣加權指數，月底）；兩者政府資料開放授權條款第1版。網站標註來源。
+- CSV 下載使用兩個資料集所列的官方 /api/v1/public/datasets/{id}/export URL，只取必要欄位。嚴格檢查欄名、年月、公告日期、正數、重複月份。以同月配對，上市市場 P/E 作為 TAIEX 估值代理，不是官方指數 EPS。此為月度估值，非每日或即時本益比。
+- 每月用當月以前120個月的本益比分位 P10/P30/P50/P70/P90，至少108筆且前12月連續。每期隱含盈餘 = 指數 / 市場PE；估值線 = 隱含盈餘 x 歷史PE分位。資料修訂可能造成回看偏差，並非真正 point-in-time 回測。
+- 若官方下載/格式/歷史資料不足、最新月份不一致或超過75天，標記估值 UNKNOWN，不套用估值調整，不繪製虛構曲線。舊資料可能只供歷史參考。
+- 本地無法連線 stat.fsc.gov.tw，官方資料集欄位/授權與下載網址已核對，實際 CSV 內容/歷史範圍待 GitHub 部署驗收。合成 CSV 測試不是實際資料成功證明。
+
+驗收
+- 新增 data/investment_decision.json、data/investment_decision_qa.json、data/taiex_valuation_inputs.json。QA-05.4 配置規則、QA-06.3 估值資料。完整 ZIP 包含上述檔案與首頁/研究頁面，並可重算配置、河流圖與報告；長期封存也包含新JSON和首頁/研究HTML。
+- 120項 Python 單元測試與11支 JS 測試程式通過；288組配置邊界案例；既有模擬研究瀏覽器與新首頁桌面1280/手機390、模擬離線均通過（非真實 HTTPS/service worker 驗收）。
+- RC1實際驗收ZIP保留的模型/原始發布資料重新產生研究報告、決策與驗收ZIP：75份manifest檔案驗證PASS；配置60/25/15、估值UNKNOWN。QA 32 PASS、9 WARN、0 FAIL、4 BLOCKED、6 NOT_TESTED。這是舊快照重播，不是新一輪官方擷取或重新訓練模型。全量模型重新執行測試曾逾時，後改為既有模型結果與原始資料重播；新舊核心模型識別相符。新版封存本地74個blob完整性驗證PASS；GitHub遠端仍待驗證。
+- RC1 原有 ICSA、工時、生產力來源缺口、封存部署、獨立標籤、ETF含息報酬與配置策略回測不在本次範圍；不會偽造或宣告已完成。

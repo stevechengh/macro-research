@@ -32,7 +32,7 @@ def verify_run(root,run):
         if not re.fullmatch('[0-9a-f]{64}',sha):raise ValueError('invalid digest')
         raw=gzip.decompress((root/'blobs'/sha[:2]/(sha+'.json.gz')).read_bytes())
         if digest(raw)!=sha:raise ValueError('blob hash mismatch: '+name)
-        if name in ('health.json','qa.json','model_validation.json','prediction_ledger.json','model_consolidation.json','research_report.json','research_report_qa.json'):decoded[name]=json.loads(raw)
+        if name in ('health.json','qa.json','model_validation.json','prediction_ledger.json','model_consolidation.json','research_report.json','research_report_qa.json','investment_decision.json','investment_decision_qa.json','taiex_valuation_inputs.json'):decoded[name]=json.loads(raw)
     m,q,h=(decoded[x+'.json'] for x in ('model_validation','qa','health'))
     if any(x['generated']!=record['generated'] or x['patch']!=m['patch'] for x in (m,q,h)):raise ValueError('mixed snapshot')
     expected=m['input_payload_sha256']
@@ -42,15 +42,15 @@ def verify_run(root,run):
     if l.get('generated')!=m['generated'] or l.get('patch')!=m['patch'] or l.get('input_payload_sha256')!=expected:raise ValueError('ledger manifest mismatch')
     for k in ('model_sha256','runner_sha256','refinement_sha256','optimization_sha256'):
         if l.get(k)!=m.get(k):raise ValueError('model hash mismatch')
-    if m['patch'] in ('15.3d','15.4a','15.4b','16.0-rc1'):
+    if m['patch'] in ('15.3d','15.4a','15.4b','16.0-rc1','16.1'):
         if 'prediction_ledger.json' not in decoded or 'model_consolidation.json' not in decoded or decoded['model_consolidation.json']!=m.get('consolidation'):raise ValueError('consolidation or ledger missing/mismatch')
         if l.get('consolidation_sha256')!=m['consolidation']['consolidation_sha256']:raise ValueError('registry hash mismatch')
-    if m['patch'] in ('15.4a','15.4b','16.0-rc1'):
+    if m['patch'] in ('15.4a','15.4b','16.0-rc1','16.1'):
         rr=decoded['research_report.json'];rq=decoded['research_report_qa.json']
         if any(x.get('generated')!=m['generated'] or x.get('patch')!=m['patch'] for x in (rr,rq)):raise ValueError('research report mixed snapshot')
         if rr['input_payload_sha256']!=expected or rr['model_hashes']!=m['consolidation']['model_hashes']:raise ValueError('research report manifest mismatch')
         if rq['report_sha256']!=files['research_report.json'] or rq['status']=='FAIL':raise ValueError('research report digest or QA failure')
-    if m['patch'] in ('15.4b','16.0-rc1'):
+    if m['patch'] in ('15.4b','16.0-rc1','16.1'):
         from report_exports import ARTIFACTS, exports
         if rr.get('schema_version')!=2 or rq.get('interpretation_qa',{}).get('errors')!=[]:raise ValueError('invalid interpretation report')
         hashes=rq.get('artifact_sha256',{})
@@ -58,9 +58,15 @@ def verify_run(root,run):
         # The archive contains the exact output bytes; compare exports against the archived HTML and JSON.
         html=gzip.decompress((root/'blobs'/hashes['research_report.html'][:2]/(hashes['research_report.html']+'.json.gz')).read_bytes()).decode('utf-8')
         if any(digest(raw)!=hashes[name] for name,raw in exports(rr,rq['status'],html).items()):raise ValueError('report export content mismatch')
-    if m['patch']=='16.0-rc1':
+    if m['patch'] in ('16.0-rc1','16.1'):
         import model_identity as mi
         if not mi.valid(m.get('model_identity')) or l.get('model_identity')!=m['model_identity']:raise ValueError('model identity mismatch')
+    if m['patch']=='16.1':
+        import investment_decision as ide
+        d,dqa,inputs=(decoded[n+'.json'] for n in ('investment_decision','investment_decision_qa','taiex_valuation_inputs'))
+        if any(x['patch']!=m['patch'] or x['generated']!=m['generated'] for x in (d,dqa)):raise ValueError('decision mixed archive')
+        if dqa['status']=='FAIL' or dqa['decision_sha256']!=files['investment_decision.json'] or d['valuation_input_sha256']!=files['taiex_valuation_inputs.json'] or d['macro_input_sha256']!=expected or d['report_sha256']!=files['research_report.json']:raise ValueError('decision archive integrity')
+        if files.get('decision_artifacts/index.html')!=dqa['homepage_sha256'] or files.get('decision_artifacts/research.html')!=dqa['research_html_sha256'] or dqa['research_html_sha256']!=m['model_sha256']:raise ValueError('decision archive HTML mismatch')
     a=audit_targets(l)
     if a['status']=='FAIL':raise ValueError('prediction target audit failed')
     return {'status':'PASS','run':run,'verified_blobs':len(files),'target_audit':a,'manifest_sha256':digest((root/'runs'/(run+'.json')).read_bytes())}

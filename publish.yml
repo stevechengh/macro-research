@@ -29,7 +29,7 @@ jobs:
       - name: Test engines (synthetic)
         run: |
           for f in test_*.js; do node "$f"; done
-          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation test_release_acceptance
+          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation test_release_acceptance test_investment_decision
       - name: Collect approved sources and build static site
         env:
           MACRO_LONG_TERM_ARCHIVE: ${{ vars.MACRO_LONG_TERM_ARCHIVE }}
@@ -93,6 +93,8 @@ jobs:
           name: macro-snapshot-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             _site/data
+            _site/index.html
+            _site/research.html
             _site/release_acceptance.html
             _site/research_report.html
             _site/research_report.md

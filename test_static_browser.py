@@ -22,7 +22,7 @@ def rows(freq,id):
     return values
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp);site=root/'macro-research';pw.build(site,False)
-    html=(site/'index.html').read_text();defs=dict(re.findall(r"\['([A-Z0-9]+)','[^']*','([QMWD])'",html));
+    html=(site/'research.html').read_text();defs=dict(re.findall(r"\['([A-Z0-9]+)','[^']*','([QMWD])'",html));
     health=json.loads((site/'data/health.json').read_text());health.update(generated=fetched,counts={'live':67,'failed':0,'fallback_cache':0},approved_fred=['GDPC1'],approved_twse=[]);health['qa_summary']['generated']=fetched;health['model_validation_summary']['generated']=fetched;health['research_report_summary']['generated']=fetched
     # Synthetic summary solely for presentation regression, not empirical evidence.
     for region in ('US','TW'):
