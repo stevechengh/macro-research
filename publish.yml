@@ -28,25 +28,10 @@ jobs:
           key: macro-v15-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             macro-v15-
-      - name: Recover missing valuation caches from verified archive (optional)
-        if: vars.MACRO_LONG_TERM_ARCHIVE == 'true'
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -f cache/FSC_TAIEX_pe.json && -f cache/FSC_TAIEX_index.json && -f cache/TWSE_TAIEX_DAILY.json && -f cache/DGBAS_TAIEX_pe.json && -f cache/DGBAS_TAIEX_index.json ]]; then exit 0; fi
-          branch=macro-vintage-archive
-          refs=$(git ls-remote --heads origin "refs/heads/$branch")
-          if [[ -z "$refs" ]]; then exit 0; fi
-          git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch"
-          tree="$RUNNER_TEMP/macro-valuation-restore"
-          git worktree add --detach "$tree" "refs/remotes/origin/$branch"
-          python valuation_history.py --archive "$tree"
-          git worktree remove "$tree"
       - name: Test engines (synthetic)
         run: |
           for f in test_*.js; do node "$f"; done
-          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation test_release_acceptance test_investment_decision test_valuation_river test_workspace_ui test_goodinfo_valuation test_independent_valuation
+          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation test_release_acceptance test_investment_decision test_workspace_ui
       - name: Collect approved sources and build static site
         env:
           MACRO_LONG_TERM_ARCHIVE: ${{ vars.MACRO_LONG_TERM_ARCHIVE }}

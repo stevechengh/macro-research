@@ -11,12 +11,15 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(raw,dd.render(decision,research));self.assertNotIn('<iframe',raw)
             self.assertIn('shadowrootmode="open"',raw);self.assertIn('id="mr-research-engine"',raw)
             self.assertIn('data-mr-route="report"',raw);self.assertIn('data-mr-route="qa"',raw)
-            self.assertIn('16.1g',raw);self.assertIn('offline',raw)
+            self.assertIn('16.1h',raw);self.assertIn('offline',raw)
             self.assertEqual(mi.identity(research),mi.identity((pw.ROOT/'index.html').read_text()))
             self.assertEqual(vb.verify(site/vb.BUNDLE)['errors'],[])
+            self.assertNotIn('id="river-widget"',raw);self.assertNotIn('台灣加權指數本益比河流圖',raw)
+            self.assertFalse((site/'data/taiex_valuation_inputs.json').exists());self.assertTrue((site/'data/taiex_daily_inputs.json').exists())
+            self.assertNotIn('valuation',decision);self.assertNotIn('data-mr-route="valuation"',raw)
             self.assertIn('color-scheme:dark',(site/'research_report.html').read_text());self.assertIn('color-scheme:dark',(site/'release_acceptance.html').read_text())
             # Tampered homepage with refreshed bundle manifest still rejected by deterministic replay.
-            (site/'index.html').write_text(raw.replace('COMMAND CENTER · V16.1g','TAMPERED',1));vb.build(site);self.assertEqual(vb.verify(site/vb.BUNDLE)['status'],'FAIL')
+            (site/'index.html').write_text(raw.replace('COMMAND CENTER · V16.1h','TAMPERED',1));vb.build(site);self.assertEqual(vb.verify(site/vb.BUNDLE)['status'],'FAIL')
     def test_cycle_display_only(self):
         r={'usable':True,'state':'EXPANSION','momentum':'IMPROVING','score':.25,'risk_3m':'MIXED','negative':2}
         self.assertEqual(dd.cycle_stage(r,'MIXED'),'GROWTH')

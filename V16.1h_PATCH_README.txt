@@ -1,0 +1,18 @@
+V16.1h | Macro-only Investment Dashboard
+適用基礎：V16.1g + 四週期 UI Patch。
+
+1. 解壓縮至 repository 根目錄，覆蓋同名檔案，包含 .github/workflows/publish.yml。
+2. 如要將不再使用的河流圖 Python 檔案從工作目錄刪除，執行：
+   python remove_retired_valuation.py
+   python remove_retired_valuation.py --apply
+   第一行為預覽，第二行才刪除指定的八個舊模組／測試。此步驟非必要；新版發布流程完全不再使用它們。
+3. git add --all、commit、push，重新執行原本發布流程。
+4. 確認首頁、美台四週期卡片、加權指數、配置及驗收中心。下載 verification_bundle.zip 供驗收。
+
+移除：估值河流圖、固定倍率、百分位、Goodinfo/證期局/主計總處專用估值擷取、CSV 建庫入口、估值配置調整、QA-06.3/06.5、估值快取恢復排程。
+保留：證交所每日收盤行情及走勢、14:40 盤後排程、現有景氣/通膨/信用/衝擊配置規則及保護上限、四週期圖、統一工作台、K2 核心模型、經濟研究及 GitHub 長期封存。
+新輸入：data/taiex_daily_inputs.json。舊 taiex_valuation_inputs.json 不再產生或納入新驗收/封存。
+配置政策：V16.1h-macro-allocation-02；不使用市場估值或每日指數調整比例；既有基準及風險保護不變。
+舊封存及 Git 歷史不刪除。舊驗收 ZIP 若需要完整程式重播，請使用當時發布版本。原先的 Goodinfo 設定變數可不理會。
+
+本地測試：119 Python 單元測試、11 JavaScript 測試程式、桌面 US 與手機 TW 工作台/離線測試通過。實際舊發布快照重播：60/25/15 不變、2026-12-11 收盤 36814.39、75 個檔案驗收、模擬本地封存完整性通過。並非新行情或實際 GitHub 部署。

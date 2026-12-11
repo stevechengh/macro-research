@@ -7,6 +7,7 @@ from report_exports import ARTIFACTS, exports
 
 BUNDLE='verification_bundle.zip'
 DECISION_FILES={'data/investment_decision.json','data/investment_decision_qa.json','data/taiex_valuation_inputs.json','index.html','research.html'}
+DAILY_DECISION_FILES=(DECISION_FILES-{'data/taiex_valuation_inputs.json'})|{'data/taiex_daily_inputs.json'}
 RC_FILES={'data/archive_receipt.json','data/market_verification.json','data/release_acceptance.json','release_acceptance.html'}
 MANDATORY={'data/'+x for x in ('health.json','qa.json','model_validation.json','prediction_ledger.json','model_consolidation.json','research_report.json','research_report_qa.json')}|set(ARTIFACTS)
 def digest(b):return hashlib.sha256(b).hexdigest()
@@ -19,12 +20,12 @@ def build(site):
     paths.update({name:site/name for name in ARTIFACTS})
     if (site/'release_acceptance.html').exists():paths['release_acceptance.html']=site/'release_acceptance.html'
     h=json.loads(paths['data/health.json'].read_bytes())
-    if h['patch'] in ('16.1','16.1a','16.1b','16.1c','16.1e','16.1f','16.1g'):paths.update({name:site/name for name in ('index.html','research.html')})
+    if h['patch'] in ('16.1','16.1a','16.1b','16.1c','16.1e','16.1f','16.1g','16.1h'):paths.update({name:site/name for name in ('index.html','research.html')})
     if not MANDATORY<=set(paths):raise ValueError('missing release verification inputs')
     if any(not allowed(k) for k in paths):raise ValueError('unexpected file in public data')
     files={k:p.read_bytes() for k,p in paths.items()};h=json.loads(files['data/health.json'])
-    if h['patch'] in ('16.0-rc1','16.1','16.1a','16.1b','16.1c','16.1e','16.1f','16.1g') and not RC_FILES<=set(files):raise ValueError('missing RC acceptance artifacts')
-    if h['patch'] in ('16.1','16.1a','16.1b','16.1c','16.1e','16.1f','16.1g') and not DECISION_FILES<=set(files):raise ValueError('missing decision artifacts')
+    if h['patch'] in ('16.0-rc1','16.1','16.1a','16.1b','16.1c','16.1e','16.1f','16.1g','16.1h') and not RC_FILES<=set(files):raise ValueError('missing RC acceptance artifacts')
+    if h['patch'] in ('16.1','16.1a','16.1b','16.1c','16.1e','16.1f','16.1g','16.1h') and not (DAILY_DECISION_FILES if h['patch']=='16.1h' else DECISION_FILES)<=set(files):raise ValueError('missing decision artifacts')
     manifest={'schema_version':1,'patch':h['patch'],'generated':h['generated'],'files':{k:digest(v) for k,v in sorted(files.items())},'scope':'exact public release files only; consistency hashes not signatures; no secrets or raw caches'}
     path=site/BUNDLE;tmp=site/(BUNDLE+'.tmp')
     with zipfile.ZipFile(tmp,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
@@ -55,7 +56,7 @@ def verify(path):
         if any(raw[k]!=v for k,v in exports(r,a['status'],raw['research_report.html'].decode()).items()):raise ValueError('report export mismatch')
         receipt=json.loads(raw['data/archive_receipt.json']) if 'data/archive_receipt.json' in raw else None
         if receipt is not None and any(x!=receipt for x in (h.get('archive_receipt'),q.get('archive_receipt'),m.get('archive',{}).get('receipt'))):raise ValueError('archive receipt mismatch')
-        if manifest['patch'] in ('16.0-rc1','16.1','16.1a','16.1b','16.1c','16.1e','16.1f','16.1g'):
+        if manifest['patch'] in ('16.0-rc1','16.1','16.1a','16.1b','16.1c','16.1e','16.1f','16.1g','16.1h'):
             import release_acceptance as ra
             if not RC_FILES<=set(files):raise ValueError('missing RC acceptance artifacts')
             release=obj('release_acceptance');market=obj('market_verification')
@@ -71,10 +72,11 @@ def verify(path):
                 if 'data/'+k not in files or not allowed('data/'+k):raise ValueError('invalid source path')
                 p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(raw['data/'+k])
             result=rr.audit(r,h,q,m,root/'data',raw['research_report.html'].decode() if a['status']!='FAIL' else None)
-            if manifest['patch'] in ('16.1','16.1a','16.1b','16.1c','16.1e','16.1f','16.1g'):
+            if manifest['patch'] in ('16.1','16.1a','16.1b','16.1c','16.1e','16.1f','16.1g','16.1h'):
                 import investment_decision as ide, decision_dashboard as dd
-                if not DECISION_FILES<=set(files):raise ValueError('missing decision artifacts')
-                decision=obj('investment_decision');dqa=obj('investment_decision_qa');inputs=obj('taiex_valuation_inputs')
+                if manifest['patch']=='16.1h' and 'data/taiex_valuation_inputs.json' in files:raise ValueError('retired valuation payload')
+                if not (DAILY_DECISION_FILES if manifest['patch']=='16.1h' else DECISION_FILES)<=set(files):raise ValueError('missing decision artifacts')
+                decision=obj('investment_decision');dqa=obj('investment_decision_qa');inputs=obj('taiex_daily_inputs' if manifest['patch']=='16.1h' else 'taiex_valuation_inputs')
                 replay=ide.audit(root,h,q,m,r,a,inputs,decision)
                 replay.update(homepage_sha256=files['index.html'],research_html_sha256=files['research.html'])
                 if dqa!=replay or replay['status']=='FAIL' or raw['index.html']!=dd.render(decision,raw['research.html'].decode('utf-8')).encode() or files['research.html']!=m['model_sha256']:errors.append('decision QA or homepage replay mismatch')
@@ -87,7 +89,7 @@ def verify(path):
         if a['status']!='FAIL' and result['status']!=a['status']:errors.append('report status mismatch')
         if a['status']=='FAIL':errors.append('publisher report QA failed')
         if q.get('counts',{}).get('FAIL',0):errors.append('publisher overall QA has FAIL')
-        return {'status':'FAIL' if errors else result['status'],'patch':manifest['patch'],'generated':manifest['generated'],'files_verified':len(files),'report_replay':result,'target_audit':target,'publisher_qa':q.get('counts'),'investment_decision_qa':obj('investment_decision_qa') if manifest['patch'] in ('16.1','16.1a','16.1b','16.1c','16.1e','16.1f','16.1g') else None,'archive_receipt':receipt,'release_acceptance':release,'errors':errors,'scope':'bundle integrity and report arithmetic replay; no remote access or independent economic certification'}
+        return {'status':'FAIL' if errors else result['status'],'patch':manifest['patch'],'generated':manifest['generated'],'files_verified':len(files),'report_replay':result,'target_audit':target,'publisher_qa':q.get('counts'),'investment_decision_qa':obj('investment_decision_qa') if manifest['patch'] in ('16.1','16.1a','16.1b','16.1c','16.1e','16.1f','16.1g','16.1h') else None,'archive_receipt':receipt,'release_acceptance':release,'errors':errors,'scope':'bundle integrity and report arithmetic replay; no remote access or independent economic certification'}
     except (OSError,KeyError,TypeError,ValueError,zipfile.BadZipFile) as e:return {'status':'FAIL','errors':[str(e)]}
 
 if __name__=='__main__':
