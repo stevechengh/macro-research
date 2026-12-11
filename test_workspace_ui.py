@@ -17,6 +17,20 @@ class WorkspaceTests(unittest.TestCase):
             self.assertIn('color-scheme:dark',(site/'research_report.html').read_text());self.assertIn('color-scheme:dark',(site/'release_acceptance.html').read_text())
             # Tampered homepage with refreshed bundle manifest still rejected by deterministic replay.
             (site/'index.html').write_text(raw.replace('COMMAND CENTER · V16.1g','TAMPERED',1));vb.build(site);self.assertEqual(vb.verify(site/vb.BUNDLE)['status'],'FAIL')
+    def test_cycle_display_only(self):
+        r={'usable':True,'state':'EXPANSION','momentum':'IMPROVING','score':.25,'risk_3m':'MIXED','negative':2}
+        self.assertEqual(dd.cycle_stage(r,'MIXED'),'GROWTH')
+        html=dd.cycle_card('美國',r,'MIXED')
+        for text in ('成長期候選','原模型：擴張','風險尚未確認偏低','2項負向證據','四週期定義與來源','復甦期','榮景期','衰退期','class="live" hidden'):
+            self.assertIn(text,html)
+        self.assertEqual(dd.cycle_stage(dict(r,score=.8),'OVERHEAT'),'OVERHEAT')
+        self.assertEqual(dd.cycle_stage(dict(r,state='RECOVERY',score=-.4),'MIXED'),'RECOVERY')
+        self.assertEqual(dd.cycle_stage(dict(r,state='CONTRACTION',score=-.6,momentum='DETERIORATING'),'CONTRACTION'),'CONTRACTION')
+        self.assertIsNone(dd.cycle_stage(dict(r,state='SLOWDOWN',momentum='DETERIORATING'),'MIXED'))
+        self.assertIsNone(dd.cycle_stage(dict(r,usable=False),'MIXED'))
+        self.assertIsNone(dd.cycle_stage(r,'UNKNOWN'))
+        self.assertIn('週期待確認',dd.cycle_card('台灣',r,'UNKNOWN'))
+
     def test_theme_only_preserves_content(self):
         a='<style>body{color:black}</style><main><h1>Report</h1><p>2026-01-01</p></main>'
         self.assertEqual(wu.theme_static(a).split('</style>')[1],a.split('</style>')[1])

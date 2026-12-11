@@ -20,6 +20,10 @@ def run(site,preview=None):
             ctx=b.new_context(viewport={'width':width,'height':height},is_mobile=width<800,has_touch=width<800);page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.set_default_timeout(8000)
             page.set_content(content(country),wait_until='load');page.wait_for_function("document.querySelector('#mr-home-host').shadowRoot.getElementById('snapshot-status').textContent.includes('快照已確認')")
             assert page.locator('iframe').count()==0
+            assert page.locator('#mr-home-host .cycle-card').count()==2
+            assert page.locator('#mr-home-host .cycle-card .cycle-svg').count()==2
+            assert page.locator('#mr-home-host .cycle-card .live').first.is_visible()
+            page.locator('#mr-home-host .cycle-card summary').first.click();assert page.locator('#mr-home-host .cycle-definition').first.is_visible();page.locator('#mr-home-host .cycle-card summary').first.click()
             assert page.evaluate("typeof country==='undefined'"), 'legacy research should not start on home'
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2'),page.evaluate('[document.documentElement.scrollWidth,innerWidth]')
             # Real controls, with the historical valuation available in the fixture or empty guarded state.
@@ -36,7 +40,7 @@ def run(site,preview=None):
             page.locator('#river-local-reset').click();assert page.locator('#river-message').inner_text()==original
             if preview and country=='US':
                 page.evaluate("document.querySelector('#mr-home-host').shadowRoot.querySelector('.section-heading .market-line').textContent='歷史發布資料重播 · 非即時行情'")
-                page.screenshot(path=str(preview),animations='disabled')
+                page.locator('#mr-home-host .kpis').screenshot(path=str(preview),animations='disabled')
             page.locator('[data-mr-route=report]').click();page.locator('#mr-static-host h1').wait_for(state='visible');assert '證據式總體經濟研究報告' in page.locator('#mr-static-host h1').inner_text()
             assert page.locator('[data-mr-route=report]').get_attribute('aria-current')=='page'
             page.locator('[data-mr-route=qa]').click();page.wait_for_function("document.querySelector('#mr-static-host').shadowRoot.querySelector('h1')?.textContent.includes('版本驗收中心')")
@@ -46,6 +50,7 @@ def run(site,preview=None):
             page.locator('[data-mr-route=home]').click();assert page.locator('#mr-home-host').is_visible();assert page.locator('#river-message').inner_text()==original
             page.locator('[data-mr-route='+country.lower()+']').click();assert page.evaluate('country')==country
             page.locator('[data-mr-route=home]').click();page.evaluate("offlineMode=true;window.dispatchEvent(new Event('offline'))");assert not page.locator('#mr-home-host .top.live').is_visible();assert '離線' in page.locator('#snapshot-status').inner_text()
+            assert not page.locator('#mr-home-host .cycle-card .live').first.is_visible()
             assert not errors,errors
             print('PASS',country,width,'home, river controls, static report/QA, same-document research, offline guard');ctx.close()
         b.close()

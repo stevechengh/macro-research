@@ -1,0 +1,16 @@
+V16.1g Cycle UI Patch (UI-only)
+================================
+Requires V16.1g. Overlay these files at repository root; rerun normal publish workflow.
+No new economic series, no change to allocation policy, model files or JSON schema.
+Release patch stays 16.1g for compatibility; service worker cache suffix 16.1g-cycle-ui.
+
+US and TW cards show independent candidate phase mapped from the existing research output.
+RECOVERY -> recovery candidate; EXPANSION + improving -> growth candidate (or boom candidate when the existing combined regime is OVERHEAT); CONTRACTION -> recession candidate. SLOWDOWN, TRANSITION, unusable or blocked quality -> no forced phase.
+The curve is schematic, not a historical chart; highlighting is categorical, not an estimate of position within a phase.
+Regional action hints are educational and do not change the unified allocation. No personal settings.
+Source: Izaax, Smart publisher excerpt, 2019-12-18 (four phase names only); definitions/mapping and guidance are tool-specific.
+https://smart.businessweekly.com.tw/Books/detail2.aspx?id=7000770&s=Books&type=0
+Existing offline/snapshot guard also hides regional current-phase guidance.
+
+Testing: 23 Python tests (workspace, allocation, river), desktop/mobile Chromium fixture replay.
+No actual GitHub deployment or independent phase certification performed.
