@@ -23,7 +23,7 @@ def rows(freq,id):
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp);site=root/'macro-research';pw.build(site,False)
     html=(site/'index.html').read_text();defs=dict(re.findall(r"\['([A-Z0-9]+)','[^']*','([QMWD])'",html));
-    health=json.loads((site/'data/health.json').read_text());health.update(generated=fetched,counts={'live':67,'failed':0,'fallback_cache':0},approved_fred=['GDPC1'],approved_twse=[]);pw.save(site/'data/health.json',health)
+    health=json.loads((site/'data/health.json').read_text());health.update(generated=fetched,counts={'live':67,'failed':0,'fallback_cache':0},approved_fred=['GDPC1'],approved_twse=[]);health['qa_summary']['generated']=fetched;pw.save(site/'data/health.json',health)
     for f in (site/'data/us').glob('*.json'):
         id=f.stem;pw.save(f,{'state':'live','rows':rows(defs.get(id,'D'),id),'source':'SYNTHETIC TEST / 合成資料','fetched':fetched})
     for g,(_,_,_,ids) in pw.rel.TW_SOURCES.items():pw.save(site/'data/tw'/f'{g}.json',{'state':'live','series':{id:rows('Q' if g in ('gdp','exp') else 'M',id) for id in ids},'source':'SYNTHETIC TEST / 合成資料','fetched':fetched})
@@ -36,6 +36,11 @@ with tempfile.TemporaryDirectory() as tmp:
         prefix='const testLocation={protocol:"https:",hostname:"macro.test",search:"?country='+c+'",hash:"#overview"};const fixtures='+json.dumps(fixtures,ensure_ascii=False)+';let offlineMode=false;let requests=[];window.fetch=async function(url){let p=new URL(url,document.baseURI).pathname;requests.push(p);let x=fixtures[p.replace("/macro-research/","")];return {ok:!!x,status:x?200:404,json:async()=>x,headers:new Headers(offlineMode?{"X-Macro-Offline":"1"}:{})}};'
         page.set_content(head+'<script>'+prefix+script,wait_until='load');page.wait_for_function('!busy&&!twBusy&&!rxOtherBusy&&rxOtherAttempted',timeout=45000)
         assert page.evaluate('isWeb&&!isLocal'),errors
+        assert page.locator('#webQA').is_visible()
+        page.locator('#webQASummary').click();assert 'QA-01' in page.locator('#webQAItems').inner_text();assert 'QA-07' in page.locator('#webQAItems').inner_text();page.locator('#webQASummary').click()
+        # Explicitly prove stale history can be read but not used by today's rules.
+        if c=='US':
+            assert page.evaluate('''(()=>{let old=data.ICSA, diag=diagnostics.ICSA, a=webHealth.us_series_audit.ICSA, gate=webHealth.qa_eligibility.ICSA;let d=defs.find(x=>x.id==='ICSA'), date=new Date(Date.now()-28*86400000).toISOString().slice(0,10);let r={rows:[[date,200000],[new Date(Date.parse(date)+7*86400000).toISOString().slice(0,10),201000]],fetched:now(),source:'fixture'};let last=r.rows.at(-1)[0];webHealth.us_series_audit.ICSA={last,policy:'fixture',recent_observation:false};webHealth.qa_eligibility.ICSA={last,count:2,collection_state:'live',historical_data_eligible:true,current_data_eligible:false};acceptUS(d,{...r,state:'live'});let ok=historyOnlyClaims('ICSA')&&!current('ICSA')&&!fresh.has('ICSA');webHealth.offline=true;ok=ok&&!historyOnlyClaims('ICSA');webHealth.offline=false;data.ICSA=old;diagnostics.ICSA=diag;webHealth.us_series_audit.ICSA=a;webHealth.qa_eligibility.ICSA=gate;if(['live','recent_cache'].includes(diag.state))fresh.add('ICSA');return ok})()''')
         assert page.locator('#webQuality').is_visible()
         page.locator('#webQualitySummary').click();assert page.locator('#webQualityItems').is_visible()
         assert '歷史覆蓋不足' in page.locator('#webQualityItems').inner_text()

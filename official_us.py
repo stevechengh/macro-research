@@ -615,17 +615,43 @@ def _get_claims():
         if len(raw)>rel.MAX:raise ValueError('DOL response limit')
         return raw.decode('utf-8-sig',errors='replace')
     url,method,fields=_claims_form(request(DOL_CLAIMS))
-    encoded=urlencode(fields)
-    if method=='post':html=request(url,encoded.encode())
-    elif method=='get':html=request(url+('&' if '?' in url else '?')+encoded)
-    else:raise ValueError('Unsupported DOL form method')
-    rows=parse_claims_html(html)
-    # Reject old/partial responses, even if they contain a valid-looking table.
-    latest=dt.date.fromisoformat(rows[-1][0]); today=dt.date.today()
-    audit=sd.period_audit(rows,'W',today)
-    if (today-latest).days>21 or len(rows)<52 or audit['missing_periods']>max(2, len(rows)*.02):
-        raise sd.StructureError('DOL response lacks recent weekly data',{'format':'HTML','stage':'result','count':len(rows),'first':rows[0][0],'last':rows[-1][0]})
-    return rows
+    def query(values):
+        encoded=urlencode(values)
+        if method=='post':html=request(url,encoded.encode())
+        elif method=='get':html=request(url+('&' if '?' in url else '?')+encoded)
+        else:raise ValueError('Unsupported DOL form method')
+        rows=parse_claims_html(html)
+        validate_claims_history(rows,dt.date.today())
+        return rows
+    rows=query(fields); today=dt.date.today()
+    diagnostics=[{'stage':'historical query','count':len(rows),'last':rows[-1][0]}]
+    # Try a shorter query on the same verified dynamic year fields, not an invented endpoint.
+    # Only accept a complete extension if overlapping weeks agree (same revision).
+    if not sd.freshness('ICSA',dt.date.fromisoformat(rows[-1][0]),'W',today)['recent_observation'] and {'strtdate','enddate'}<=fields.keys():
+        try:
+            recent=query(dict(fields,strtdate=str(today.year-1),enddate=str(today.year)))
+            rows=extend_claims(rows,recent,today)
+            diagnostics.append({'stage':'short query','count':len(recent),'last':recent[-1][0],'merged_last':rows[-1][0]})
+        except Exception as e:diagnostics.append({'stage':'short query','error':type(e).__name__+': '+str(e)[:180]})
+    return rows,diagnostics
+
+
+def validate_claims_history(rows,today):
+    audit=sd.period_audit(rows,'W',today,id='ICSA')
+    if len(rows)<52 or audit['missing_periods']>max(2,len(rows)*.02) or audit['duplicates'] or audit['misaligned_dates'] or any(dt.date.fromisoformat(d).weekday()!=5 or dt.date.fromisoformat(d)>today or not (1000<=v<=20_000_000 and float(v).is_integer()) for d,v in rows):
+        raise sd.StructureError('DOL invalid weekly history',{'format':'HTML','stage':'result','count':len(rows),'first':rows[0][0] if rows else '', 'last':rows[-1][0] if rows else ''})
+    return audit
+
+
+def extend_claims(history,recent,today):
+    old=dict(history); new=dict(recent); overlap=old.keys()&new.keys()
+    if len(overlap)<8 or any(old[d]!=new[d] for d in overlap):raise ValueError('DOL short query revision/overlap mismatch')
+    if recent[-1][0]<=history[-1][0]:return history
+    result=sorted([list(x) for x in (old|new).items()]);validate_claims_history(result,today)
+    # The new tail must be contiguous, not merely increase the last date.
+    tail=[x for x in result if x[0]>=history[-1][0]]
+    if any((dt.date.fromisoformat(b[0])-dt.date.fromisoformat(a[0])).days!=7 for a,b in zip(tail,tail[1:])):raise ValueError('DOL new tail has missing weeks')
+    return result
 
 
 def get_demand(group, bls=None):
@@ -638,7 +664,10 @@ def get_demand(group, bls=None):
         if group=='M3':rows=parse_m3(rel.download(urls[group]))
         elif group=='MTIS':
             return get_mtis_history(rel.download)
-        elif group=='CLAIMS':rows=_get_claims()
+        elif group=='CLAIMS':
+            rows,diagnostics=_get_claims()
+            age=(dt.date.today()-dt.date.fromisoformat(rows[-1][0])).days
+            return {'series':{'ICSA':rows},'source':labels[group]+' (revised history)','url':urls[group],'source_diagnostics':diagnostics,'history_warning':f'Latest observation {age} days old; historical only until current freshness passes' if not sd.freshness('ICSA',dt.date.fromisoformat(rows[-1][0]),'W')['recent_observation'] else ''}
         elif group=='RETAIL':
             if not bls or bls.get('state') not in ('live','recent_cache') or not bls.get('series',{}).get('CPIAUCSL'):raise ValueError('Valid current BLS CPI required for real retail sales')
             rows=real_retail(parse_nominal_retail(rel.download(urls[group])),bls['series']['CPIAUCSL'])

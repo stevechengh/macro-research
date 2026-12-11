@@ -31,6 +31,12 @@ def freshness(id, last, freq, today=None):
         due=max((d for d,p in MTIS_SCHEDULE.items() if dt.date.fromisoformat(p)<today),default=None)
         result.update(policy='dated_official_schedule_with_one_day_grace',expected_latest_period=due,schedule_url='https://www.census.gov/mtis/release_schedule.html')
         recent=bool(last and last<=today and due and last.isoformat()>=due)
+    # Verified DOL release of 2026-12-10 contains week ending 2026-12-05.
+    # This is a dated lower bound, not an ongoing release calendar or an imputed value.
+    if id=='ICSA' and today>=dt.date(2026,12,11):
+        floor=dt.date(2026,12,5)
+        result.update(policy='age_threshold_and_dated_release_floor',expected_latest_period=floor.isoformat(),schedule_url='https://www.dol.gov/sites/dolgov/files/OPA/newsreleases/ui-claims/20261767.pdf')
+        recent=bool(recent and last>=floor)
     return dict(result,recent_observation=recent)
 
 def period_audit(rows, freq, today=None, id=None):

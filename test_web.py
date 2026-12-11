@@ -55,7 +55,7 @@ class WebTests(DemandStub):
  def test_flat_publish_no_key(self):
   rows=[['2023-01-01',22000],['2023-04-01',22100]]
   with tempfile.TemporaryDirectory() as t, patch.dict(os.environ,{'BEA_API_KEY':'','FRED_APPROVED_SERIES':'','TWSE_APPROVED_SYMBOLS':''}), patch.object(p.direct,'get_bls',return_value={'state':'failed'}), patch.object(p.direct,'get_bea_flat',side_effect=[{'state':'live','series':{'GDPC1':rows},'source':'BEA test'},{'state':'failed','error':'timeout'}]), patch.object(p.rel,'get_tw',return_value={'state':'failed'}), patch.object(p.rel,'CACHE',pathlib.Path(t)/'cache'):
-   out=pathlib.Path(t)/'site';h=p.build(out);self.assertEqual(h['patch'],'15.1j');self.assertEqual(h['sources']['us/GDPC1.json']['state'],'live');self.assertEqual(h['sources']['us/GDPC1.json']['observation_period']['last'],'2023-04-01');self.assertEqual(h['sources']['us/PCEC96.json']['reason_code'],'bea_flat_missing');self.assertEqual(h['sources']['us/SP500.json']['reason_code'],'not_approved')
+   out=pathlib.Path(t)/'site';h=p.build(out);self.assertEqual(h['patch'],'15.2');self.assertEqual(h['sources']['us/GDPC1.json']['state'],'live');self.assertEqual(h['sources']['us/GDPC1.json']['observation_period']['last'],'2023-04-01');self.assertEqual(h['sources']['us/PCEC96.json']['reason_code'],'bea_flat_missing');self.assertEqual(h['sources']['us/SP500.json']['reason_code'],'not_approved')
 def fed_fixture(group, *, missing=None, bad_unit=None, duplicate=False):
     from xml.sax.saxutils import quoteattr
     d=p.direct; out=['<frb:Root xmlns:frb="urn:fed" xmlns:kf="urn:series">']
@@ -97,7 +97,7 @@ class FedTests(DemandStub):
  def test_publish_fed_no_key(self):
   def fake(g):return {'state':'live','source':'Fed fixture','series':p.direct.parse_fed_xml(io.BytesIO(fed_fixture(g)),g)}
   with tempfile.TemporaryDirectory() as t, patch.dict(os.environ,{'BEA_API_KEY':'','FRED_APPROVED_SERIES':'','TWSE_APPROVED_SYMBOLS':''}),patch.object(p.direct,'get_bls',return_value={'state':'failed'}),patch.object(p.direct,'get_bea_flat',return_value={'state':'failed'}),patch.object(p.direct,'get_fed',side_effect=fake),patch.object(p.rel,'get_tw',return_value={'state':'failed'}),patch.object(p.rel,'CACHE',pathlib.Path(t)/'cache'),patch.object(p.rel,'get_fred') as fred:
-   h=p.build(pathlib.Path(t)/'site');self.assertEqual(h['patch'],'15.1j');self.assertEqual(h['counts']['live'],7);fred.assert_not_called()
+   h=p.build(pathlib.Path(t)/'site');self.assertEqual(h['patch'],'15.2');self.assertEqual(h['counts']['live'],7);fred.assert_not_called()
    for key in p.direct.FED_IDS:self.assertEqual(h['sources']['us/'+key+'.json']['state'],'live')
    self.assertEqual(h['sources']['us/SP500.json']['reason_code'],'not_approved')
  def test_fed_failure_and_cache(self):
@@ -166,7 +166,7 @@ class NewDemandTests(unittest.TestCase):
    if g=='CLAIMS':return {'state':'failed','error':'fixture timeout'}
    return {'state':'fallback_cache' if g=='MTIS' else 'live','source':'fixture','series':{p.direct.DEMAND_GROUPS[g]:[['2023-01-01',1],['2023-02-01',2]]}}
   with tempfile.TemporaryDirectory() as t,patch.dict(os.environ,{'BEA_API_KEY':'','FRED_APPROVED_SERIES':'','TWSE_APPROVED_SYMBOLS':''}),patch.object(p.direct,'get_bls',return_value={'state':'failed'}),patch.object(p.direct,'get_bea_flat',return_value={'state':'failed'}),patch.object(p.direct,'get_fed',return_value={'state':'failed'}),patch.object(p.direct,'get_demand',side_effect=fake),patch.object(p.rel,'get_tw',return_value={'state':'failed'}),patch.object(p.rel,'CACHE',pathlib.Path(t)/'cache'),patch.object(p.rel,'get_fred') as fred:
-   h=p.build(pathlib.Path(t)/'site');self.assertEqual(h['patch'],'15.1j');self.assertEqual(h['counts']['live'],2);self.assertEqual(h['sources']['us/ISRATIO.json']['reason_code'],'demand_fallback_cache');self.assertEqual(h['sources']['us/ICSA.json']['reason_code'],'demand_claims_missing');fred.assert_not_called()
+   h=p.build(pathlib.Path(t)/'site');self.assertEqual(h['patch'],'15.2');self.assertEqual(h['counts']['live'],2);self.assertEqual(h['sources']['us/ISRATIO.json']['reason_code'],'demand_fallback_cache');self.assertEqual(h['sources']['us/ICSA.json']['reason_code'],'demand_claims_missing');fred.assert_not_called()
  def test_retail_cache_protection(self):
   with patch.object(p.rel,'cached',side_effect=lambda key,loader,force:loader()):
    with self.assertRaises(ValueError):p.direct.get_demand('RETAIL',{'state':'fallback_cache','series':{'CPIAUCSL':[['2023-01-01',300]]}})
@@ -217,7 +217,7 @@ class Taiwan15eTests(DemandStub):
   pop=t.population_csv(self.population_fixture())
   def fake(g,force):return {'state':'live','series':pop,'source':'MOI fixture'} if g=='population' else {'state':'failed','error':'fixture'}
   with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{'BEA_API_KEY':'','FRED_APPROVED_SERIES':'','TWSE_APPROVED_SYMBOLS':''}),patch.object(p.direct,'get_bls',return_value={'state':'failed'}),patch.object(p.direct,'get_bea_flat',return_value={'state':'failed'}),patch.object(p.direct,'get_fed',return_value={'state':'failed'}),patch.object(p.rel,'get_tw',side_effect=fake),patch.object(p.rel,'CACHE',pathlib.Path(d)/'cache'):
-   out=pathlib.Path(d)/'site';h=p.build(out);self.assertEqual(h['patch'],'15.1j');self.assertEqual(len(h['taiwan_series_audit']),27);self.assertEqual(h['taiwan_series_audit']['TW_POP_DIRECT']['count'],36);self.assertEqual(h['taiwan_series_audit']['TW_POP_DIRECT']['missing_periods'],0);self.assertEqual(h['taiwan_series_audit']['TW_PROD_DIRECT']['state'],'missing');self.assertTrue((out/'data/tw/population.json').exists());self.assertTrue((out/'data/tw/hours.json').exists())
+   out=pathlib.Path(d)/'site';h=p.build(out);self.assertEqual(h['patch'],'15.2');self.assertEqual(len(h['taiwan_series_audit']),27);self.assertEqual(h['taiwan_series_audit']['TW_POP_DIRECT']['count'],36);self.assertEqual(h['taiwan_series_audit']['TW_POP_DIRECT']['missing_periods'],0);self.assertEqual(h['taiwan_series_audit']['TW_PROD_DIRECT']['state'],'missing');self.assertTrue((out/'data/tw/population.json').exists());self.assertTrue((out/'data/tw/hours.json').exists())
 
 
 class OfficialMarketTests(DemandStub):
@@ -233,7 +233,7 @@ class OfficialMarketTests(DemandStub):
  def test_market_publish_no_key(self):
   def fake(g):return {'state':'live','source':'fixture','series':{k:[['2023-01-01',1],['2023-04-01',2]] for k in p.om.GROUPS[g]}}
   with tempfile.TemporaryDirectory() as t,patch.dict(os.environ,{'BEA_API_KEY':'','FRED_APPROVED_SERIES':'','TWSE_APPROVED_SYMBOLS':''}),patch.object(p.direct,'get_bls',return_value={'state':'failed'}),patch.object(p.direct,'get_bea_flat',return_value={'state':'failed'}),patch.object(p.direct,'get_fed',return_value={'state':'failed'}),patch.object(p.rel,'get_tw',return_value={'state':'failed'}),patch.object(p.rel,'CACHE',pathlib.Path(t)/'cache'),patch.object(p.om,'get_market',side_effect=fake),patch.object(p.rel,'get_fred') as fred:
-   h=p.build(pathlib.Path(t)/'site');self.assertEqual(h['counts']['live'],3);fred.assert_not_called();self.assertEqual(h['sources']['us/SP500.json']['reason_code'],'not_approved');self.assertEqual(h['patch'],'15.1j')
+   h=p.build(pathlib.Path(t)/'site');self.assertEqual(h['counts']['live'],3);fred.assert_not_called();self.assertEqual(h['sources']['us/SP500.json']['reason_code'],'not_approved');self.assertEqual(h['patch'],'15.2')
 
 class Repair15gTests(unittest.TestCase):
  def test_credit_na_not_zero(self):
@@ -415,5 +415,66 @@ class SourceFinal15jTests(unittest.TestCase):
   dates=[[f'{y}-{m:02}-01',1] for y in range(2018,2025) for m in range(1,13)]
   a=sd.common_coverage({'X':dates,'Y':dates},['X','Y'],'M');self.assertTrue(a['research_eligible']);self.assertEqual(a['latest_contiguous_periods'],84)
   cut=dates[:40]+dates[41:];a=sd.common_coverage({'X':dates,'Y':cut},['X','Y'],'M');self.assertFalse(a['research_eligible']);self.assertEqual(a['common_count'],83);self.assertEqual(a['longest_contiguous_periods'],43)
+
+class QA152Tests(unittest.TestCase):
+ def make_claims(self,start='2025-01-04',n=100):
+  import datetime as dt
+  d=dt.date.fromisoformat(start)
+  return [[(d+dt.timedelta(weeks=i)).isoformat(),200000+i] for i in range(n)]
+ def test_claims_stale_history_accepted(self):
+  import datetime as dt
+  rows=self.make_claims(n=98);today=dt.date(2026,12,11)
+  audit=p.direct.validate_claims_history(rows,today)
+  self.assertFalse(audit['recent_observation']);self.assertEqual(audit['missing_periods'],0)
+  self.assertEqual(p.sd.quality('ICSA',{'state':'live'},audit,rows)['status'],'STALE')
+ def test_claims_short_query_extension(self):
+  import datetime as dt
+  r=self.make_claims(n=100);today=dt.date(2026,12,11)
+  self.assertEqual(p.direct.extend_claims(r[:98],r[20:],today),r)
+  with self.assertRaises(ValueError):p.direct.extend_claims(r[:98],[[d,v+1] for d,v in r[20:]],today)
+  with self.assertRaises(ValueError):p.direct.extend_claims(r[:98],r[20:98]+r[99:],today)
+ def test_claims_bad_weekday_rejected(self):
+  import datetime as dt
+  with self.assertRaises(ValueError):p.direct.validate_claims_history(self.make_claims('2025-01-05'),dt.date(2027,1,1))
+ def test_dol_reference_floor(self):
+  import datetime as dt
+  a=p.sd.freshness('ICSA',dt.date(2026,11,28),'W',dt.date(2026,12,11));self.assertFalse(a['recent_observation'])
+  self.assertTrue(p.sd.freshness('ICSA',dt.date(2026,12,5),'W',dt.date(2026,12,11))['recent_observation'])
+  self.assertFalse(p.sd.freshness('ICSA',dt.date(2026,12,5),'W',dt.date(2027,1,1))['recent_observation'])
+ def test_qa_rows(self):
+  import qa_engine as q,datetime as dt
+  today=dt.date(2026,12,11)
+  self.assertEqual(q.validate_rows([['2026-01-01',1]],'M',today,'X'),[])
+  for rows in ([['2026-01-01',1],['2026-01-01',2]],[['2026-02-30',1]],[['2027-01-01',1]],[['2026-02-01',True]],[['2026-02-01',float('nan')]]):self.assertTrue(q.validate_rows(rows,'M',today,'X'))
+ def test_qa_reference_growth_gap(self):
+  import qa_engine as q
+  self.assertEqual(q.reference_growth([['2025-01-01',100],['2025-03-01',120]],'M','mom'),[])
+  self.assertAlmostEqual(q.reference_growth([['2025-01-01',100],['2025-04-01',102]],'Q','saar')[0][1],8.243216)
+ def test_qa_real_artifact_relationships_and_stale(self):
+  import qa_engine as q,datetime as dt
+  today=dt.date(2026,12,11);d='2026-07-01'
+  with tempfile.TemporaryDirectory() as tmp:
+   out=pathlib.Path(tmp);sources={};qual={}
+   def put(id,rows,f):
+    path='us/'+id+'.json';r={'rows':rows,'state':'live','source':'fixture','url':'https://example.gov/data'};p.save(out/'data'/path,r)
+    audit=p.sd.period_audit(rows,f,today,id=id);sources[path]={'state':'live','series_audit':audit};qual[id]=p.sd.quality(id,r,audit,rows)
+   put('DGS10',[[d,4.5]],'D');put('DGS2',[[d,3.25]],'D');put('T10Y2Y',[[d,1.25]],'D');put('DRBLACBS',[[d,1.27]],'Q');put('ICSA',self.make_claims(n=98),'W')
+   health={'patch':'15.2','generated':'2026-12-11T01:00:00+00:00','sources':sources,'data_quality':{'series':qual}}
+   r=q.build_report(out,health,False,today);checks={x['id']:x for x in r['checks']}
+   self.assertEqual(checks['QA-02.1']['status'],'PASS');self.assertEqual(checks['REF:DRBLACBS']['status'],'PASS');self.assertTrue(r['series']['ICSA']['historical_data_eligible']);self.assertFalse(r['series']['ICSA']['current_data_eligible']);self.assertEqual(checks['QA-04.1']['status'],'BLOCKED')
+   put('T10Y2Y',[[d,9]],'D');r=q.build_report(out,health,False,today);self.assertEqual(next(x['status'] for x in r['checks'] if x['id']=='QA-02.1'),'FAIL');self.assertFalse(r['series']['T10Y2Y']['historical_data_eligible'])
+ def test_qa_embedded_growth_with_published_fixture(self):
+  import qa_engine as q,datetime as dt,shutil
+  today=dt.date(2026,12,11);rows=[[f'2025-{m:02}-01',100+m] for m in range(1,13)]+[[f'2026-{m:02}-01',110+m] for m in range(1,12)]
+  with tempfile.TemporaryDirectory() as tmp:
+   out=pathlib.Path(tmp);shutil.copy2(p.ROOT/'index.html',out/'index.html');path='us/CPIAUCSL.json';record={'state':'live','rows':rows,'source':'synthetic fixture','url':'https://example.gov/data'};p.save(out/'data'/path,record)
+   audit=p.sd.period_audit(rows,'M',today,id='CPIAUCSL');health={'patch':'15.2','generated':'2026-12-11T01:00:00+00:00','sources':{path:{'state':'live','series_audit':audit}},'data_quality':{'series':{'CPIAUCSL':p.sd.quality('CPIAUCSL',record,audit,rows)}}}
+   result=q.build_report(out,health,True,today);c=next(x for x in result['checks'] if x['id']=='QA-02.3');self.assertEqual(c['status'],'PASS',c);self.assertGreater(c['evidence']['compared'],0);self.assertFalse(c['evidence']['mismatches']);self.assertEqual(result['overall'],'FAIL') # required static files deliberately absent
+   broken=(out/'index.html').read_text().replace('Math.pow(v/b,power)-1','Math.pow(v/b,power)-2');(out/'index.html').write_text(broken)
+   result=q.build_report(out,health,True,today);self.assertEqual(next(x['status'] for x in result['checks'] if x['id']=='QA-02.3'),'FAIL')
+ def test_qa_empty_build_not_certified(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   out=pathlib.Path(tmp)/'site';h=p.build(out,False);r=json.loads((out/'data/qa.json').read_text())
+   self.assertEqual(h['patch'],'15.2');self.assertEqual(r['generated'],h['generated']);self.assertEqual(h['qa_summary']['counts'],r['counts']);self.assertNotEqual(r['overall'],'PASS');self.assertEqual(r['series']['ICSA']['current_data_eligible'],False)
 
 if __name__=='__main__':unittest.main()

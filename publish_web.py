@@ -5,6 +5,7 @@ import market_data as market
 import official_us as direct
 import official_market as om
 import source_diagnostics as sd
+import qa_engine as qa
 ROOT=pathlib.Path(__file__).resolve().parent
 CONFIG=json.loads((ROOT/'web_config.json').read_text())
 def declared_ids(html):
@@ -186,7 +187,7 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1j','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.2','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
     health['collection_summary']={'configured':len(status)-health['reason_counts'].get('not_approved',0),'disabled':health['reason_counts'].get('not_approved',0),'failed_configured':counts['failed']-health['reason_counts'].get('not_approved',0)}
     health['us_series_audit']={path[3:-5]:r['series_audit'] for path,r in status.items() if path.startswith('us/')}
     health['source_diagnostics']={path:r['source_diagnostics'] for path,r in status.items() if 'source_diagnostics' in r}
@@ -200,7 +201,13 @@ def build(out, collect=True):
         elif path.startswith('tw/'):
             for k,audit in r.get('series_audit',{}).items():quality_by_id[k]=sd.quality(k,r,audit,coverage_rows.get(k))
     health['data_quality']={'scope':'coverage_and_collection_only','series':quality_by_id,'status_counts':{s:sum(v['status']==s for v in quality_by_id.values()) for s in sorted({v['status'] for v in quality_by_id.values()})},'flag_counts':{s:sum(s in v['flags'] for v in quality_by_id.values()) for s in sorted({f for v in quality_by_id.values() for f in v['flags']})},'not_vintage':True}
+    report=qa.build_report(out,health)
+    save(out/'data'/'qa.json',report)
+    health['qa_summary']={k:report[k] for k in ('schema_version','patch','generated','overall','counts','groups','scope')}
+    health['qa_summary']['url']='data/qa.json'
+    health['qa_eligibility']={k:{n:r[n] for n in ('structure','collection_state','historical_data_eligible','current_data_eligible','count','last')} for k,r in report['series'].items()}
     save(out/'data'/'health.json',health)
+    print('QA:',report['overall'],report['counts'])
     print('Snapshot:',counts, 'Approved US:',len(fred),'Market:',len(twse))
     return health
 
