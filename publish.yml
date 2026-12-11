@@ -29,7 +29,7 @@ jobs:
       - name: Test engines (synthetic)
         run: |
           for f in test_*.js; do node "$f"; done
-          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation
+          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation test_release_acceptance
       - name: Collect approved sources and build static site
         env:
           MACRO_LONG_TERM_ARCHIVE: ${{ vars.MACRO_LONG_TERM_ARCHIVE }}
@@ -79,8 +79,13 @@ jobs:
           if ! persist; then
             python prediction_archive.py receipt --run "$RUN_KEY" --status FAILED
           fi
-      - name: Create single release verification package
-        run: python verification_bundle.py build --site _site
+      - name: Finalize release acceptance and verify package
+        run: |
+          python release_acceptance.py --site _site
+          python verification_bundle.py build --site _site
+          python verification_bundle.py verify _site/verification_bundle.zip
+          python -c "import json; r=json.load(open('_site/data/release_acceptance.json')); assert r['workflow_finalized'], 'RC workflow did not finalize'"
+
       - name: Archive published data snapshot (30 days)
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -88,6 +93,7 @@ jobs:
           name: macro-snapshot-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             _site/data
+            _site/release_acceptance.html
             _site/research_report.html
             _site/research_report.md
             _site/research_evidence.csv

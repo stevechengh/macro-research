@@ -1,6 +1,7 @@
 """Retrospective model validation from exact published payloads. No credentials."""
 import json,pathlib,subprocess,hashlib
 import model_consolidation as mc
+import model_identity as mi
 ROOT=pathlib.Path(__file__).resolve().parent
 NDC='https://www.ndc.gov.tw/Content_List.aspx?n=EB8094238F87553B'
 def build(out,health,qa):
@@ -18,6 +19,7 @@ def build(out,health,qa):
             if qa['series'].get(k,{}).get('current_data_eligible') is True and v:live_rows[k]=v
     # Latest revised data: no backdated archive, no claims of genuine out-of-sample forecasts.
     result={'schema_version':5,'patch':health['patch'],'generated':health['generated'],'scope':'retrospective revised-data research; not point-in-time; no live model change','label_source':{'TW':NDC,'TW_last_confirmed':'2023-04','US_proxy':'BEA GDPC1 next-quarter negative QoQ; not NBER'},'input_series':sorted(rows),'input_payload_sha256':qa['payload_sha256'],'release_lag_days':{'Q':45,'M':30,'W':7,'D':1},'historical_freshness_basis':'period_end; availability lag retained; live gate unchanged','training_target_availability':'US quarter end + 45 days estimate; TW retrospective official dates, not publication vintages','candidate_policy':'legacy research candidate fixed grid; optimization candidate fixed predeclared thresholds, no auto adoption','runner_sha256':hashlib.sha256((ROOT/'model_validation.js').read_bytes()).hexdigest(),'refinement_sha256':hashlib.sha256((ROOT/'economic_refinement.js').read_bytes()).hexdigest(),'optimization_sha256':hashlib.sha256((ROOT/'economic_optimization.js').read_bytes()).hexdigest(),'model_sha256':hashlib.sha256((out/'index.html').read_bytes()).hexdigest(),'archive':{'mode':'30-day workflow artifact plus optional persistent git branch','configured_by_patch':True,'long_term_configured':health.get('archive_configured',False),'point_in_time_ready':False,'note':'Check archive_receipt after workflow; no historical backfill or verified matured outcomes.'}}
+    if health['patch']=='16.0-rc1':result['model_identity']=mi.identity((out/'index.html').read_text(encoding='utf-8'))
     try:
         proc=subprocess.run(['node',str(ROOT/'model_validation.js'),str(out/'index.html')],input=json.dumps({'rows':rows,'live_rows':live_rows,'today':health['generated'][:10]},allow_nan=False),text=True,capture_output=True,timeout=180,check=True)
         result.update(json.loads(proc.stdout));result['status']='INCOMPLETE'

@@ -92,5 +92,6 @@ with tempfile.TemporaryDirectory() as tmp:
         assert page.evaluate("requests.every(r=>r.startsWith('/macro-research/data/'))")
         ctx.close()
       rp=b.new_page(viewport={'width':390,'height':844});rp.set_content((site/'research_report.html').read_text());assert '證據式總體經濟研究報告' in rp.locator('h1').inner_text();assert 'BLOCKED' in rp.locator('body').inner_text();assert rp.locator('a[href="verification_bundle.zip"][download]').count()==1;assert rp.locator('a[href="research_evidence.csv"][download]').count()==1;assert rp.locator('#linkage').count()==1;assert rp.evaluate('document.documentElement.scrollWidth<=innerWidth+2');rp.close()
+      ap=b.new_page(viewport={'width':390,'height':844});ap.set_content((site/'release_acceptance.html').read_text());assert '版本驗收中心' in ap.locator('h1').inner_text();assert 'BLOCKED' in ap.locator('body').inner_text();assert ap.locator('a[href="verification_bundle.zip"][download]').count()==1;assert ap.evaluate('document.documentElement.scrollWidth<=innerWidth+2');ap.close()
       b.close()
 print('PASS simulated static US/TW subpath, mobile menu and chart zoom, disabled ALFRED, offline response handling and no live classification. Real service worker navigation requires deployed HTTPS test.')

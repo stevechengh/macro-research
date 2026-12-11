@@ -2,6 +2,7 @@
 import datetime as dt,re,subprocess
 LATEST='https://www.dol.gov/ui/data.pdf'
 BRIDGE='https://www.dol.gov/sites/dolgov/files/OPA/newsreleases/ui-claims/20261732.pdf'
+DEC03='https://www.dol.gov/sites/dolgov/files/OPA/newsreleases/ui-claims/20261749.pdf'
 DEC10='https://www.dol.gov/sites/dolgov/files/OPA/newsreleases/ui-claims/20261767.pdf'
 MONTH=r'(?:January|February|March|April|May|June|July|August|September|October|November|December)'
 NUMBER=r'[+-]?[\d,]+'
@@ -30,7 +31,7 @@ def pdf_text(raw):
     return p.stdout.decode('utf-8')
 def extend(history,download,today):
     old=dict(history);latest=history[-1][0];current=dict(old);sources={};attempts=[];reports=[]
-    for url in (BRIDGE,DEC10,LATEST):
+    for url in (BRIDGE,DEC10,DEC03,LATEST):
         try:
             text=pdf_text(download(url));release,rows=parse(text,today)
             # Documented prior-week revision may resolve a historical overlap; require a

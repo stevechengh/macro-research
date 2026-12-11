@@ -11,6 +11,9 @@ from archive_integrity import audit_targets
 import prediction_archive as pa
 import research_report as rr
 import verification_bundle as vb
+import release_acceptance as ra
+import official_tw
+import market_verification as mkv
 ROOT=pathlib.Path(__file__).resolve().parent
 CONFIG=json.loads((ROOT/'web_config.json').read_text())
 def declared_ids(html):
@@ -64,6 +67,7 @@ def build(out, collect=True):
     status={};jobs=[];coverage_rows={}
     direct_results={}
     if collect:
+        official_tw.reset_payroll_list()
         try: direct_results['BLS']=direct.get_bls()
         except Exception as e: direct_results['BLS']=blocked(type(e).__name__)
         for freq in direct.BEA_FLAT:
@@ -192,7 +196,7 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':os.getenv('MACRO_LONG_TERM_ARCHIVE','').lower()=='true','patch':'15.4b','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':os.getenv('MACRO_LONG_TERM_ARCHIVE','').lower()=='true','patch':'16.0-rc1','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
     health['collection_summary']={'configured':len(status)-health['reason_counts'].get('not_approved',0),'disabled':health['reason_counts'].get('not_approved',0),'failed_configured':counts['failed']-health['reason_counts'].get('not_approved',0)}
     health['us_series_audit']={path[3:-5]:r['series_audit'] for path,r in status.items() if path.startswith('us/')}
     health['source_diagnostics']={path:r['source_diagnostics'] for path,r in status.items() if 'source_diagnostics' in r}
@@ -240,6 +244,9 @@ def build(out, collect=True):
     report['checks'].append(qa.check('QA-05.3','QA-05','FAIL' if interp['errors'] else 'BLOCKED' if not research['valid_evidence'] else 'WARN' if research['status']!='PASS' else 'PASS','conditional interpretation and evidence references','Checks deterministic conditions and same-measure contradictions; causal and scenario validity NOT_TESTED',**interp))
     health['research_report_summary']={k:research[k] for k in ('patch','generated','policy','status','checked_evidence','valid_evidence','source_numeric_checks','verified_payload_hashes','html_sha256','report_sha256','artifact_sha256','interpretation_qa')}
     health['research_report_summary']['url']='research_report.html'
+    market_result=mkv.audit(out,report)
+    save(out/'data'/'market_verification.json',market_result)
+    report['checks'].append(qa.check('QA-06.2','QA-06',market_result['status'],'published market arithmetic','Independent formula cross-check, not verified ETF total returns',checked=market_result['checked'],numeric=market_result['numeric'],errors=market_result['errors']))
     report['counts']={s:sum(c['status']==s for c in report['checks']) for s in qa.STATES}
     report['groups']={g:{s:sum(c['group']==g and c['status']==s for c in report['checks']) for s in qa.STATES} for g in report['groups']}
     report['overall']='FAIL' if report['counts']['FAIL'] else 'INCOMPLETE' if any(report['counts'][s] for s in ('WARN','NOT_TESTED','BLOCKED')) else 'PASS'
@@ -248,7 +255,9 @@ def build(out, collect=True):
     health['qa_summary']['url']='data/qa.json'
     health['qa_eligibility']={k:{n:r[n] for n in ('structure','collection_state','historical_data_eligible','current_data_eligible','count','last')} for k,r in report['series'].items()}
     save(out/'data'/'health.json',health)
-    vb.build(out) # Workflow refreshes after the archive receipt is written.
+    pa.receipt(out,'pending','PENDING_WORKFLOW')
+    ra.publish(out)
+    vb.build(out) # Workflow must finalize receipt and regenerate acceptance + bundle.
     print('QA:',report['overall'],report['counts'])
     print('Snapshot:',counts, 'Approved US:',len(fred),'Market:',len(twse))
     return health

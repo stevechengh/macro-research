@@ -6,18 +6,21 @@ from pathlib import Path, PurePosixPath
 from report_exports import ARTIFACTS, exports
 
 BUNDLE='verification_bundle.zip'
+RC_FILES={'data/archive_receipt.json','data/market_verification.json','data/release_acceptance.json','release_acceptance.html'}
 MANDATORY={'data/'+x for x in ('health.json','qa.json','model_validation.json','prediction_ledger.json','model_consolidation.json','research_report.json','research_report_qa.json')}|set(ARTIFACTS)
 def digest(b):return hashlib.sha256(b).hexdigest()
 def allowed(name):
     p=PurePosixPath(name)
-    return (name in ARTIFACTS or (p.parts[:1]==('data',) and p.suffix=='.json' and not any(x in ('.','..') for x in p.parts) and p.as_posix()==name and re.fullmatch(r'data/[A-Za-z0-9_./-]+\.json',name) is not None))
+    return (name in ARTIFACTS or name=='release_acceptance.html' or (p.parts[:1]==('data',) and p.suffix=='.json' and not any(x in ('.','..') for x in p.parts) and p.as_posix()==name and re.fullmatch(r'data/[A-Za-z0-9_./-]+\.json',name) is not None))
 
 def build(site):
     site=Path(site);paths={p.relative_to(site).as_posix():p for p in (site/'data').rglob('*.json')}
     paths.update({name:site/name for name in ARTIFACTS})
+    if (site/'release_acceptance.html').exists():paths['release_acceptance.html']=site/'release_acceptance.html'
     if not MANDATORY<=set(paths):raise ValueError('missing release verification inputs')
     if any(not allowed(k) for k in paths):raise ValueError('unexpected file in public data')
     files={k:p.read_bytes() for k,p in paths.items()};h=json.loads(files['data/health.json'])
+    if h['patch']=='16.0-rc1' and not RC_FILES<=set(files):raise ValueError('missing RC acceptance artifacts')
     manifest={'schema_version':1,'patch':h['patch'],'generated':h['generated'],'files':{k:digest(v) for k,v in sorted(files.items())},'scope':'exact public release files only; consistency hashes not signatures; no secrets or raw caches'}
     path=site/BUNDLE;tmp=site/(BUNDLE+'.tmp')
     with zipfile.ZipFile(tmp,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
@@ -48,6 +51,13 @@ def verify(path):
         if any(raw[k]!=v for k,v in exports(r,a['status'],raw['research_report.html'].decode()).items()):raise ValueError('report export mismatch')
         receipt=json.loads(raw['data/archive_receipt.json']) if 'data/archive_receipt.json' in raw else None
         if receipt is not None and any(x!=receipt for x in (h.get('archive_receipt'),q.get('archive_receipt'),m.get('archive',{}).get('receipt'))):raise ValueError('archive receipt mismatch')
+        if manifest['patch']=='16.0-rc1':
+            import release_acceptance as ra
+            if not RC_FILES<=set(files):raise ValueError('missing RC acceptance artifacts')
+            release=obj('release_acceptance');market=obj('market_verification')
+            if release!=ra.build(h,q,m,l,a,receipt,market) or raw['release_acceptance.html']!=ra.render(release).encode():raise ValueError('release acceptance mismatch')
+            if release['software_gate']=='FAIL':raise ValueError('release gate failed')
+        else:release=None
         target=audit_targets(l);errors.extend(str(x) for x in target['errors'])
         with tempfile.TemporaryDirectory() as t:
             root=Path(t)
@@ -57,11 +67,14 @@ def verify(path):
                 if 'data/'+k not in files or not allowed('data/'+k):raise ValueError('invalid source path')
                 p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(raw['data/'+k])
             result=rr.audit(r,h,q,m,root/'data',raw['research_report.html'].decode() if a['status']!='FAIL' else None)
+            if release is not None:
+                import market_verification as mkv
+                if market!=mkv.audit(root,q):errors.append('market replay mismatch')
         errors.extend(result['errors'])
         if a['status']!='FAIL' and result['status']!=a['status']:errors.append('report status mismatch')
         if a['status']=='FAIL':errors.append('publisher report QA failed')
         if q.get('counts',{}).get('FAIL',0):errors.append('publisher overall QA has FAIL')
-        return {'status':'FAIL' if errors else result['status'],'patch':manifest['patch'],'generated':manifest['generated'],'files_verified':len(files),'report_replay':result,'target_audit':target,'publisher_qa':q.get('counts'),'archive_receipt':receipt,'errors':errors,'scope':'bundle integrity and report arithmetic replay; no remote access or independent economic certification'}
+        return {'status':'FAIL' if errors else result['status'],'patch':manifest['patch'],'generated':manifest['generated'],'files_verified':len(files),'report_replay':result,'target_audit':target,'publisher_qa':q.get('counts'),'archive_receipt':receipt,'release_acceptance':release,'errors':errors,'scope':'bundle integrity and report arithmetic replay; no remote access or independent economic certification'}
     except (OSError,KeyError,TypeError,ValueError,zipfile.BadZipFile) as e:return {'status':'FAIL','errors':[str(e)]}
 
 if __name__=='__main__':

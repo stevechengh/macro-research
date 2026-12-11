@@ -1,0 +1,41 @@
+Macro Research V16.0 RC1 — Release Candidate 1
+適用基礎：已完整套用 V15.3d 或 V15.4a/V15.4b 的 repository。此累積包含 V15.4b 及 RC1；不含完整舊版 repo。
+
+更新：
+1. 先備份或 commit 現有 main。解壓至原本 repo 根目錄並覆蓋同名檔案，不要刪除其他檔案。
+2. 特別確認 .github/workflows/publish.yml（隱藏資料夾）已被覆蓋並加入 Git commit。
+   根目錄 publish.yml 是相同參考副本，不是 GitHub Actions 實際執行位置。
+   git add --all
+   git status --short
+   git diff --cached -- .github/workflows/publish.yml
+   git commit -m "V16.0 RC1 - release acceptance and reliability"
+   git push origin main
+   GitHub 網頁上傳時請特別確認 .github/workflows/publish.yml 確實更新，而非只上傳根目錄檔案。
+3. Repository Settings / Secrets and variables / Actions / Variables：
+   MACRO_LONG_TERM_ARCHIVE=true（僅在已確認所有封存資料允許長期公開保存時設定）。
+   不需要 Secret；不開啟仍可正常發布網站。若原本已設定則不用再新增。
+4. Actions -> Macro Research - update and deploy -> Run workflow -> main。
+   等工作流程完成；確認 Persist verified vintage archive (optional) 及 Finalize release acceptance and verify package。
+   如果 workflow 沒有更新，即使看到新報告，也會在新版驗收中心顯示 PENDING_WORKFLOW/BLOCKED。
+5. 查看 https://stevechengh.github.io/macro-research/release_acceptance.html?v=160rc1
+   下載 https://stevechengh.github.io/macro-research/verification_bundle.zip?v=160rc1 並回傳即可。
+   若 Actions 失敗，請提供失敗 step log 或上傳原始 repo zip；舊版網站可能仍在服務。
+
+主要變更：
+- 每次 build 均產生 provisional archive_receipt；實際 Actions finalizer 必須帶 run id、attempt、workflow ref、commit SHA。即使未啟用 archive 也會有 NOT_ENABLED，避免漏掉 workflow 卻誤判成功。
+- 發布前重新建置 release_acceptance.json/html、verification_bundle，獨立回讀 ZIP 核對。驗收中心將軟體工程、正式發布、經濟實證分開。工程 PASS 不等於正式發布；REVIEW_REQUIRED 仍需要人工核准。
+- 長期封存保留既有分支及內容；RC1 封存驗證兼容 15.3d/15.4a/15.4b 舊資料，不覆寫歷史。遠端提交確認只代表發布端驗證，不是外部簽章或前瞻實證。
+- model_identity.json 概念以 model_validation.json 和 prediction_ledger.json 內的 model_identity 欄位實現。識別包含 runner 實際擷取的 3 個嵌入引擎、2 個 catalog、凍結模型及資格/登錄程式 SHA-256；HTML UI hash 繼續保留作發布追溯。UI 修改不會變更新 identity，核心/資格程式修改則會。舊 ledger 沒有 identity 的樣本仍獨立分組，不自動合併。
+- QA-06.2 市場計算：已發布且合格的 DGS10/DGS2/DEXTAUS/DTWEXBGS/WTI/貸款逾期率及已授權指數，JS 與 Python 重算 30/90/365 天區間變化。利率差用 pp，價格用百分比，缺少基期不計算。ETF 真實含息報酬及歷史敏感度仍未獨立驗證。
+- ICSA：加入官方 2026-12-03 PDF 發布 URL 20261749.pdf，保留原本 overlap/revision/date/SA identity 驗證。沒有硬編碼數值、不繞過 403、不以未授權 FRED 取代；若官方下載持續失敗仍歷史限定。
+- 台灣工時/生產力：同一輪 build 共用成功解析的官方月報清單，避免並行重複擷取；失敗不寫入共享記憶體，下一輪重置。原本各自 ODS 及單位/基期驗證與備援不變。遠端能否恢復需部署驗證。
+- independent_cycle_labels.py：本地、經授權人工審核的 NBER peak/trough 標籤輸入，沒有隨包提供 NBER 資料、不把未確認期間標成擴張、不會自動換掉 GDP 代理模型。動能/衝擊使用既有 verify_research_labels.py，沒有獨立標籤仍 NOT_TESTED。
+- 網站入口：原有 web QA 區塊新增「版本驗收中心 · V16.0 RC1」。離線不將驗收頁誤當首頁快取。
+
+本地檢查：
+python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation test_release_acceptance
+for each test_*.js: node <file>
+python verification_bundle.py verify verification_bundle.zip
+瀏覽器測試需 Chromium/Playwright：python test_static_browser.py（非一般發布依賴）。
+
+注意：RC1 不是正式模型認證。K2 與 V15.3b/c 凍結研究規則保留，promotion_gate BLOCKED。真實 GitHub 長期封存、來源恢復、資料授權、ETF 含息資料、NBER/動能/衝擊獨立實證、成熟前瞻樣本、真實 HTTPS/PWA 與全站舊研究內容仍需驗證。本包不包含 API key、raw caches、原始官方資料或既有預測紀錄。

@@ -51,7 +51,7 @@ class InterpretationTest(unittest.TestCase):
         import verification_bundle as vb,zipfile
         with tempfile.TemporaryDirectory() as t:
             site=Path(t)/'site';pw.build(site,False);path=site/vb.BUNDLE;self.assertTrue(path.exists());self.assertEqual(vb.verify(path)['status'],'BLOCKED')
-            pa.receipt(site,'1-1','NOT_ENABLED');vb.build(site);result=vb.verify(path);self.assertEqual(result['status'],'BLOCKED');self.assertEqual(result['archive_receipt']['status'],'NOT_ENABLED');self.assertEqual(result['errors'],[])
+            pa.receipt(site,'1-1','NOT_ENABLED');__import__('release_acceptance').publish(site);vb.build(site);result=vb.verify(path);self.assertEqual(result['status'],'BLOCKED');self.assertEqual(result['archive_receipt']['status'],'NOT_ENABLED');self.assertEqual(result['errors'],[])
             with zipfile.ZipFile(path) as z:raw={k:z.read(k) for k in z.namelist()}
             raw['research_report.md']=b'changed'
             with zipfile.ZipFile(path,'w') as z:

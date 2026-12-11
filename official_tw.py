@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 import reliability as rel
 import source_diagnostics as sd
 import unicodedata
+import threading
 
 POP_PAGE='https://data.gov.tw/dataset/14224'
 POP_QUERY='https://statis.moi.gov.tw/micst/webMain.aspx'
@@ -263,12 +264,28 @@ def population_history(download=_download):
     return {'series':news,'source':'內政部戶政司 / 全國戶籍人口月報（逐月來源驗證；不混入年度資料）','url':RIS_NEWS,'history_warning':'; '.join(warning),'source_diagnostics':details,'observation_sources':provenance}
 
 
-def payroll_history(group, download=_download):
-    errors=[];details=[];found=None
-    for landing in (PAYROLL_PAGE,'https://www.stat.gov.tw/News_Content.aspx?n=3102&s=105081'):
-        try:found=payroll_links(download(landing));break
-        except Exception as e:errors.append(rel.error_text(e))
-    if not found:raise sd.StructureError('DGBAS monthly bulletin list unavailable',{'format':'HTML','errors':errors})
+_PAYROLL_LOCK=threading.Lock()
+_PAYROLL_LIST=None
+
+def reset_payroll_list():
+    global _PAYROLL_LIST
+    with _PAYROLL_LOCK:_PAYROLL_LIST=None
+
+def _payroll_list(download,share):
+    global _PAYROLL_LIST
+    with _PAYROLL_LOCK:
+        if share and _PAYROLL_LIST is not None:return _PAYROLL_LIST,[]
+        errors=[]
+        for landing in (PAYROLL_PAGE,'https://www.stat.gov.tw/News_Content.aspx?n=3102&s=105081'):
+            try:
+                found=payroll_links(download(landing))
+                if share:_PAYROLL_LIST=found
+                return found,errors
+            except Exception as e:errors.append(rel.error_text(e))
+        raise sd.StructureError('DGBAS monthly bulletin list unavailable',{'format':'HTML','errors':errors})
+
+def payroll_history(group, download=_download, share=False):
+    found,errors=_payroll_list(download,share);details=[]
     latest=found[0]; y=(latest[0]-1)//12; key=TABLES[group][2]; chosen=[latest]
     # Download the latest bulletin plus year-end editions to obtain monthly histories.
     for prev in range(y-1,y-4,-1):
@@ -299,7 +316,7 @@ def payroll_history(group, download=_download):
     return {'series':{key:rel.valid_rows(merged.items())},'source':'主計總處 / 薪資與生產力統計月報 表'+str(TABLES[group][0])+'（歷期月資料；非年度平均）','url':first_url,'history_warning':' | '.join(errors),'source_diagnostics':details[:6]}
 
 def get(group,force=False):
-    return rel.cached(('TW_15j_' if group=='population' else 'TW_15e_')+group,lambda:population_history(_download) if group=='population' else payroll_history(group,_download),force)
+    return rel.cached(('TW_15j_' if group=='population' else 'TW_15e_')+group,lambda:population_history(_download) if group=='population' else payroll_history(group,_download,share=True),force)
 
 RIS_NEWS='https://www.ris.gov.tw/info-liferay/app/channel/newsEnglish/1?view=top'
 RIS_DETAIL='https://www.ris.gov.tw/info-liferay/app/channel/newsEnglishDetail/'
