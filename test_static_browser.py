@@ -23,7 +23,7 @@ def rows(freq,id):
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp);site=root/'macro-research';pw.build(site,False)
     html=(site/'index.html').read_text();defs=dict(re.findall(r"\['([A-Z0-9]+)','[^']*','([QMWD])'",html));
-    health=json.loads((site/'data/health.json').read_text());health.update(generated=fetched,counts={'live':67,'failed':0,'fallback_cache':0},approved_fred=['GDPC1'],approved_twse=[]);health['qa_summary']['generated']=fetched;health['model_validation_summary']['generated']=fetched
+    health=json.loads((site/'data/health.json').read_text());health.update(generated=fetched,counts={'live':67,'failed':0,'fallback_cache':0},approved_fred=['GDPC1'],approved_twse=[]);health['qa_summary']['generated']=fetched;health['model_validation_summary']['generated']=fetched;health['research_report_summary']['generated']=fetched
     # Synthetic summary solely for presentation regression, not empirical evidence.
     for region in ('US','TW'):
         health['model_validation_summary']['regions'][region]['optimization']={'status':'WARN','date':'2020-01-31','states':{'regime':'SLOWDOWN','momentum':'DETERIORATING','risk':'ELEVATED','shock':'NO_OBSERVED_ALERT'},'promotion_gate':{'status':'BLOCKED','eligible':False},'horizons':{'3m':{'candidate':{'n':10,'coverage':.8,'all_sample_recall':.6,'balanced_accuracy_penalized':.7},'baseline':{'balanced_accuracy_penalized':.6},'prospective':{'status':'BLOCKED'}}}}
@@ -43,6 +43,10 @@ with tempfile.TemporaryDirectory() as tmp:
         page.set_content(head+'<script>'+prefix+script,wait_until='load');page.wait_for_function('!busy&&!twBusy&&!rxOtherBusy&&rxOtherAttempted',timeout=45000)
         assert page.evaluate('isWeb&&!isLocal'),errors
         assert page.locator('#webQA').is_visible()
+        assert page.locator('#webResearchReport').is_visible()
+        assert page.locator('#webResearchLink').is_visible()
+        assert page.locator('#webResearchLink').get_attribute('href')=='research_report.html'
+        assert 'BLOCKED' in page.locator('#webResearchStatus').inner_text()
         page.locator('#webQASummary').click();assert 'QA-01' in page.locator('#webQAItems').inner_text();assert 'QA-07' in page.locator('#webQAItems').inner_text();assert 'V15.3d' in page.locator('#webQAItems').inner_text();assert '候選覆蓋率' in page.locator('#webQAItems').inner_text();assert '固定規則診斷' in page.locator('#webQAItems').inner_text();assert '景氣狀態：放緩' in page.locator('#webQAItems').inner_text();assert '正式模型升級：BLOCKED' in page.locator('#webQAItems').inner_text();assert '長期封存：NOT_ENABLED' in page.locator('#webQAItems').inner_text();assert '方向 POSITIVE' in page.locator('#webQAItems').inner_text();assert page.locator('#webQAItems a[href="data/prediction_ledger.json"]').is_visible();assert '3m｜探索樣本 10' in page.locator('#webQAItems').inner_text();assert page.locator('#webQAItems a[href="data/model_validation.json"]').is_visible();page.locator('#webQASummary').click()
         # Explicitly prove stale history can be read but not used by today's rules.
         if c=='US':
@@ -82,9 +86,11 @@ with tempfile.TemporaryDirectory() as tmp:
         page.evaluate("testLocation.hash='#overview';openPage();offlineMode=true;country==='TW'?refreshTW():refresh()");page.wait_for_function('!busy&&!twBusy&&!rxOtherBusy',timeout=45000)
         assert not page.evaluate("rxRead('TW_GDP').valid"), 'offline marked current'
         assert page.locator('#webOffline').is_visible(),page.locator('#rxStatus').inner_text()
+        assert not page.locator('#webResearchLink').is_visible()
         assert '離線' in page.locator('#webStatus').inner_text()
         assert not errors,errors
         assert page.evaluate("requests.every(r=>r.startsWith('/macro-research/data/'))")
         ctx.close()
+      rp=b.new_page(viewport={'width':390,'height':844});rp.set_content((site/'research_report.html').read_text());assert '證據式總體經濟研究報告' in rp.locator('h1').inner_text();assert 'BLOCKED' in rp.locator('body').inner_text();assert rp.evaluate('document.documentElement.scrollWidth<=innerWidth+2');rp.close()
       b.close()
 print('PASS simulated static US/TW subpath, mobile menu and chart zoom, disabled ALFRED, offline response handling and no live classification. Real service worker navigation requires deployed HTTPS test.')

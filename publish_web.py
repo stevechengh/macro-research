@@ -9,6 +9,7 @@ import qa_engine as qa
 import model_validation as mv
 from archive_integrity import audit_targets
 import prediction_archive as pa
+import research_report as rr
 ROOT=pathlib.Path(__file__).resolve().parent
 CONFIG=json.loads((ROOT/'web_config.json').read_text())
 def declared_ids(html):
@@ -190,7 +191,7 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':os.getenv('MACRO_LONG_TERM_ARCHIVE','').lower()=='true','patch':'15.3d','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':os.getenv('MACRO_LONG_TERM_ARCHIVE','').lower()=='true','patch':'15.4a','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
     health['collection_summary']={'configured':len(status)-health['reason_counts'].get('not_approved',0),'disabled':health['reason_counts'].get('not_approved',0),'failed_configured':counts['failed']-health['reason_counts'].get('not_approved',0)}
     health['us_series_audit']={path[3:-5]:r['series_audit'] for path,r in status.items() if path.startswith('us/')}
     health['source_diagnostics']={path:r['source_diagnostics'] for path,r in status.items() if 'source_diagnostics' in r}
@@ -231,6 +232,11 @@ def build(out, collect=True):
         report['checks'].append(qa.check('model_regression:'+region,'QA-03',st,'matched retrospective regression protection','No automatic adoption, even if no regression observed',gates=gates))
     target_audit=audit_targets(pa.ledger(model))
     report['checks'].append(qa.check('prediction_target_audit','QA-04',target_audit['status'],'prediction target contract','Calendar and target identity only; not outcome validity',checked=target_audit['checked'],errors=target_audit['errors']))
+    research=rr.publish(out,health,report,model)
+    # The old broad QA item remains NOT_TESTED; this narrower report is explicitly audited.
+    report['checks'].append(qa.check('QA-05.2','QA-05',research['status'],'deterministic evidence report','Published payload hashes, numeric evidence and rendered template; not causal validity',checked=research['checked_evidence'],valid=research['valid_evidence'],source_numeric_checks=research['source_numeric_checks'],verified_payload_hashes=research['verified_payload_hashes'],errors=research['errors']))
+    health['research_report_summary']={k:research[k] for k in ('patch','generated','policy','status','checked_evidence','valid_evidence','source_numeric_checks','verified_payload_hashes','html_sha256','report_sha256')}
+    health['research_report_summary']['url']='research_report.html'
     report['counts']={s:sum(c['status']==s for c in report['checks']) for s in qa.STATES}
     report['groups']={g:{s:sum(c['group']==g and c['status']==s for c in report['checks']) for s in qa.STATES} for g in report['groups']}
     report['overall']='FAIL' if report['counts']['FAIL'] else 'INCOMPLETE' if any(report['counts'][s] for s in ('WARN','NOT_TESTED','BLOCKED')) else 'PASS'

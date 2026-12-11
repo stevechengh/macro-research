@@ -32,7 +32,7 @@ def verify_run(root,run):
         if not re.fullmatch('[0-9a-f]{64}',sha):raise ValueError('invalid digest')
         raw=gzip.decompress((root/'blobs'/sha[:2]/(sha+'.json.gz')).read_bytes())
         if digest(raw)!=sha:raise ValueError('blob hash mismatch: '+name)
-        if name in ('health.json','qa.json','model_validation.json','prediction_ledger.json','model_consolidation.json'):decoded[name]=json.loads(raw)
+        if name in ('health.json','qa.json','model_validation.json','prediction_ledger.json','model_consolidation.json','research_report.json','research_report_qa.json'):decoded[name]=json.loads(raw)
     m,q,h=(decoded[x+'.json'] for x in ('model_validation','qa','health'))
     if any(x['generated']!=record['generated'] or x['patch']!=m['patch'] for x in (m,q,h)):raise ValueError('mixed snapshot')
     expected=m['input_payload_sha256']
@@ -42,9 +42,14 @@ def verify_run(root,run):
     if l.get('generated')!=m['generated'] or l.get('patch')!=m['patch'] or l.get('input_payload_sha256')!=expected:raise ValueError('ledger manifest mismatch')
     for k in ('model_sha256','runner_sha256','refinement_sha256','optimization_sha256'):
         if l.get(k)!=m.get(k):raise ValueError('model hash mismatch')
-    if m['patch']=='15.3d':
+    if m['patch'] in ('15.3d','15.4a'):
         if 'prediction_ledger.json' not in decoded or 'model_consolidation.json' not in decoded or decoded['model_consolidation.json']!=m.get('consolidation'):raise ValueError('consolidation or ledger missing/mismatch')
         if l.get('consolidation_sha256')!=m['consolidation']['consolidation_sha256']:raise ValueError('registry hash mismatch')
+    if m['patch']=='15.4a':
+        rr=decoded['research_report.json'];rq=decoded['research_report_qa.json']
+        if any(x.get('generated')!=m['generated'] or x.get('patch')!=m['patch'] for x in (rr,rq)):raise ValueError('research report mixed snapshot')
+        if rr['input_payload_sha256']!=expected or rr['model_hashes']!=m['consolidation']['model_hashes']:raise ValueError('research report manifest mismatch')
+        if rq['report_sha256']!=files['research_report.json'] or rq['status']=='FAIL':raise ValueError('research report digest or QA failure')
     a=audit_targets(l)
     if a['status']=='FAIL':raise ValueError('prediction target audit failed')
     return {'status':'PASS','run':run,'verified_blobs':len(files),'target_audit':a,'manifest_sha256':digest((root/'runs'/(run+'.json')).read_bytes())}
