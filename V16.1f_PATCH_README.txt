@@ -1,0 +1,27 @@
+V16.1f | Goodinfo authorized valuation source + local import
+適用 V16.1e。將 ZIP 根目錄的檔案覆蓋至 Repository 根目錄，包含 .github/workflows/publish.yml。
+核心景氣模型及配置門檻未改；估值來源可另選 Goodinfo，絕不與官方 PE 混合。
+
+A. 預設（不需要設定）：官方估值照舊；Goodinfo 不連線、不讀取其快取、不發布其資料。
+B. 已取得 Goodinfo 對自動擷取、公開 GitHub Pages 再發布、Actions cache 及永久公開封存的許可後，才可在 Settings > Secrets and variables > Actions > Variables 新增：
+   GOODINFO_PUBLIC_ARCHIVE_AUTHORIZED = true
+   GOODINFO_INPUT_MODE = web  (預設 web；亦可設定 csv)
+   這是使用者授權聲明，不是取得授權的方式；服務條款 https://goodinfo.tw/tw/ServiceTerms.asp
+   每輪更新最多請求兩個頁面（日線、月線），無規避存取限制、無重試；若被拒絕則 UNKNOWN，使用可見的舊圖並揭露限制。
+   月線／季線／年線用完整月份；日／週線以來源日資料聚合。不假造缺失資料。固定倍數以收盤/公布PE重算，與原站取整數線可能略有差異。
+   日期、數值、六條原站固定帶、重複、歷史重疊、官方收盤交叉比對、最新資料日期與108/120+連續12月等門檻。
+   配置只使用已結束月的百分位。每日PE顯示與配置分開；即使來源有日線也不直接用日線PE調整配置。
+   若日線／月線更新失敗或官方指數對不上，配置停用估值調整。仍可看歷史資料但不是當日已確認估值。
+   CSV 模式：需有公開再發布及封存授權，再將標準化 UTF-8 CSV 放至 valuation_history/goodinfo_monthly.csv 與 valuation_history/goodinfo_daily.csv（不要提交未授權資料）。
+   欄位 date,close,pe；ISO 日期；月檔必須已結束月份月底，日檔實際交易日。以同一來源維持口徑。
+   取消授權：移除變數或設 false；未來發布不讀取／包含 Goodinfo 數值。已公開的舊 commits、archive、Actions cache 或下載檔不會自動刪除，須另行依法處理。
+
+C. 本機 CSV 檢視：首頁河流圖下方展開「本機匯入已獲准使用的 Goodinfo CSV（不公開）」；勾選使用許可、選檔、按匯入並繪圖。只在瀏覽器記憶體，不上傳／不儲存，刷新清除，不修改公共持股配置或公開 QA。
+   CSV 同 B 格式，不含千分逗號。可以單獨匯入月線或日線，無資料的其他頻率留白。
+   若已合法取得並保存 Goodinfo HTML，可本機轉換（不連線）：
+   python goodinfo_valuation.py --html goodinfo_month.html --freq MONTH --as-of YYYY-MM-DD --output goodinfo_monthly.csv --authorized
+   python goodinfo_valuation.py --html goodinfo_day.html --freq DATE --as-of YYYY-MM-DD --anchor YYYY-MM-DD --output goodinfo_daily.csv --authorized
+   --as-of 為實際保存日期，--anchor 為已確認的第一筆交易日（對短日期判定年份），勿填猜測日期。保留原頁完整歷史資料表，若格式不同會拒絕。
+
+D. 驗收：重新執行 Actions，下載 verification_bundle.zip；data/taiex_valuation_inputs.json 中 goodinfo 狀態、data/investment_decision_qa.json 中 goodinfo_status、active_valuation_source。
+   真實 Goodinfo HTTP 擷取未啟用或驗證（尚無使用授權）；本版使用合成表格與CSV檢查解析/門檻，現有 V16.1e 官方資料重播仍維持估值 UNKNOWN。沒有隨附真實 Goodinfo 歷史資料。

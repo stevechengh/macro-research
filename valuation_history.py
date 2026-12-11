@@ -79,11 +79,17 @@ def restore_inputs(doc):
     import taiex_valuation as tv
     if doc.get('schema_version') not in (1,2,3):raise ValueError('unsupported archive valuation schema')
     # Validate exact metadata, dates, numeric records and duplicate constraints.
-    tv.evaluate(doc,dt.datetime.now(tv.TZ_TW).isoformat())
+    import os,goodinfo_valuation as gi
+    permitted=os.getenv(gi.FLAG,'').lower()=='true'
+    tv.evaluate(doc if permitted else {k:v for k,v in doc.items() if k!='goodinfo'},dt.datetime.now(tv.TZ_TW).isoformat())
     items=[]
     for k in tv.SOURCES:
         items.append(('FSC_TAIEX_'+k,doc['sources'][k]));items.append(('DGBAS_TAIEX_'+k,doc.get('history',{}).get(k)))
     items.append(('TWSE_TAIEX_DAILY',doc.get('daily')))
+    g=doc.get('goodinfo') or {};mode=(os.getenv('GOODINFO_INPUT_MODE') or 'web').lower()
+    if permitted and g.get('authorization_attested') is True and g.get('source')==gi.SOURCE and g.get('mode')==mode and mode in ('web','csv'):
+        for freq,k in [('MONTH','monthly'),('DATE','daily')]:
+            if g.get(k):items.append(('GOODINFO_AUTH_'+freq+'_'+mode,{'rows':g[k],'raw_sha256':g.get(k+'_raw_sha256'),'state':'restored_stale'}))
     restored=[]
     for key,obj in items:
         if not obj or not obj.get('rows') or rel.readcache(key) is not None:continue

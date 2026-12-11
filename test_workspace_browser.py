@@ -26,6 +26,14 @@ def run(site,preview=None):
             original=page.locator('#river-message').inner_text();page.locator('#river-freq').select_option('WEEK');assert page.locator('#river-message').inner_text();page.locator('#river-freq').select_option('MONTH');assert page.locator('#river-message').inner_text()==original
             page.locator('#river-mode').select_option('percentile');assert page.locator('#river-message').inner_text();page.locator('#river-mode').select_option('fixed')
             if '3 筆實際觀測' in original:assert page.locator('#river-plot polygon').count()>=10
+            # Local data stays in the browser; user-selected CSV must not modify the published allocation.
+            page.locator('summary').filter(has_text='本機匯入已獲准使用的 Goodinfo CSV').click()
+            page.locator('#river-local-permission').check()
+            page.locator('#river-local-month').set_input_files({'name':'local.csv','mimeType':'text/csv','buffer':b'date,close,pe\n2024-10-31,20000,20\n2024-11-30,21000,21\n2024-12-31,22000,22\n'})
+            page.locator('#river-local-load').click();page.wait_for_function("document.querySelector('#mr-home-host').shadowRoot.getElementById('river-local-status').textContent.includes('匯入成功')")
+            assert page.locator('#river-plot polygon').count()==10
+            assert '本機 Goodinfo' in page.locator('#river-source-label').inner_text()
+            page.locator('#river-local-reset').click();assert page.locator('#river-message').inner_text()==original
             if preview and country=='US':
                 page.evaluate("document.querySelector('#mr-home-host').shadowRoot.querySelector('.section-heading .market-line').textContent='歷史發布資料重播 · 非即時行情'")
                 page.screenshot(path=str(preview),animations='disabled')

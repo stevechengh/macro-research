@@ -1,12 +1,12 @@
 """V16.1 uniform research allocation, no personal inputs or fitted return model.
-Only existing QA-eligible macro data plus monthly FSC market valuation.
+Existing QA-eligible macro data plus monthly valuation from one eligible source.
 Deterministic rule policy, distinct from frozen economic model identity.
 """
 import datetime as dt, hashlib, json, math
 from pathlib import Path
 import taiex_valuation as tv
 import valuation_river as vr
-PATCH='16.1e'; POLICY='V16.1-allocation-01'
+PATCH='16.1f'; POLICY='V16.1-allocation-01'
 PRESETS={'RECOVERY':(80,15,5),'GROWTH':(75,15,10),'OVERHEAT':(45,30,25),'CONTRACTION':(30,45,25),'MIXED':(60,25,15)}
 ADJUST={'VERY_LOW':10,'LOW':5,'FAIR':0,'HIGH':-10,'VERY_HIGH':-20,'UNKNOWN':0}
 LABEL={'RECOVERY':'復甦候選','GROWTH':'溫和成長','OVERHEAT':'成長與通膨壓力','CONTRACTION':'收縮／防禦','MIXED':'訊號分歧／轉折未明','UNKNOWN':'核心資料不足'}
@@ -143,4 +143,4 @@ def audit(site,h,q,m,report,rqa,doc,result):
         for p in result['valuation']['points']:
             if p['bands'] and (p['bands']!=sorted(p['bands']) or any(not math.isclose(x,p['implied_earnings']*y,rel_tol=1e-12) for x,y in zip(p['bands'],p['band_pe']))):errors.append('invalid valuation bands')
     except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as e:errors.append(str(e))
-    return {'schema_version':1,'patch':PATCH,'generated':h['generated'],'status':'FAIL' if errors else 'BLOCKED' if result.get('status')=='BLOCKED' else 'PASS','errors':errors,'valuation_status':result.get('valuation',{}).get('status'),'valuation_diagnostics':result.get('valuation',{}).get('diagnostics',{}),'valuation_crosscheck':result.get('valuation',{}).get('crosscheck',{}),'daily_index_status':result.get('valuation',{}).get('daily_index',{}).get('status','UNAVAILABLE'),'river_qa':river_qa,'decision_sha256':sha(encode(result)),'scope':'policy, arithmetic and evidence replay only; not investment performance or independent source certification'}
+    return {'schema_version':1,'patch':PATCH,'generated':h['generated'],'status':'FAIL' if errors else 'BLOCKED' if result.get('status')=='BLOCKED' else 'PASS','errors':errors,'valuation_status':result.get('valuation',{}).get('status'),'valuation_diagnostics':result.get('valuation',{}).get('diagnostics',{}),'valuation_crosscheck':result.get('valuation',{}).get('crosscheck',{}),'daily_index_status':result.get('valuation',{}).get('daily_index',{}).get('status','UNAVAILABLE'),'river_qa':river_qa,'goodinfo_status':result.get('valuation',{}).get('goodinfo_status'),'active_valuation_source':result.get('valuation',{}).get('active_source','OFFICIAL'),'decision_sha256':sha(encode(result)),'scope':'policy, arithmetic and evidence replay only; not investment performance or independent source certification'}
