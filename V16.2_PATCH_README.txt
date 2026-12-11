@@ -1,0 +1,43 @@
+Macro Research V16.2 — Independent Business Cycle Research
+========================================================
+適用：V16.1h（已移除本益比河流圖）。本包只含新增及修改檔案，解壓至 repo 根目錄。
+務必更新 .github/workflows/publish.yml，根目錄 publish.yml 只是參考副本。
+不需新增套件、外部指標、API Key 或 GitHub 變數。
+
+1. business_cycle.py：獨立美台季度週期引擎
+   美國 GDPC1 / PCECC96 / GPDIC1 以實質水準計算年增率；台灣 TW_GDP / TW_CONS / TW_INV 使用既有年增率。
+   不再以整體 OVERHEAT 判斷單國榮景。失業率季度均值及年變化提供風險佐證，並不直接決定週期。
+   連續兩季弱化確認收縮（GDP 年減、至少兩個核心年減，或美國連續 GDP 季減條件）；
+   連續兩季 GDP、消費正成長且無收縮條件，確認復甦並建立最後弱化季度的研究錨點。
+   復甦初期約4季；成熟條件為距錨點至少8季、近8季至少6季 GDP/消費正成長、投資連續兩季正成長；
+   進入新階段仍需連續兩季候選確認。單季弱化標記待確認；缺核心季度重置歷史錨點。
+   無已觀察到的收縮錨點，不確認榮景；成熟階段在需求仍正向時可持續，不要求每季投資強勢。
+   以上均為自訂工程假設，不是愛榭克的原始精確演算法。錨點不是 NBER 或 NDC 谷底，經過季數不是官方擴張年數。
+   當期使用共同完整季度、QA 合格來源、SHA-256 及150日季度時效上限；歷史資料使用修訂版本，非當時發布版本。
+2. investment_decision.py：保留舊配置分類及風險上限。新增成熟擴張研究覆蓋層；
+   只有原本 GROWTH 且至少一國榮景時，轉為65/20/15基準；未知、收縮或待確認週期可限制原成長/復甦配置至中性。
+   新週期不單獨增加持股、不覆蓋原 MIXED/CONTRACTION/OVERHEAT/UNKNOWN 或信用、衝擊上限。
+   兩個區域的過熱觀察各自計算：榮景＋區域通膨方向上升＋至少2/3季度年增率不低於自身過去20季中位數（至少12筆）。
+   過熱觀察不等於過熱確認，也不單獨改變配置；原整體過熱配置規則仍保留。
+   修正既有 ELEVATED 風險／OBSERVED_ALERT 衝擊狀態的辨識。
+3. 新首頁：週期候選、共同觀測季度、收縮錨點、經過季數、GDP/消費/投資、失業率變化、通膨與過熱觀察。
+   可展開最近12季；完整歷史與規則版本、SHA-256、來源及代理比較存在 data/investment_decision.json。
+   資料與快照檢查失敗時不顯示新配置。河流圖仍移除，當日加權指數仍為展示用途。
+4. QA-05.4 檢查新引擎、配置及首頁確定性重算；QA-05.5 獨立四週期實證仍 NOT_TESTED。
+   既有 K2 模型識別及預測帳本政策不變；不將新週期當成已認證的衰退預測模型。
+   歷史收縮代理比較：US GDP 季減（與輸入重疊，非 NBER），TW NDC 季末月份（官方標籤只確認至2023-04）。
+   2026-12-11 既有發布資料重播：美台均為2026Q3榮景期候選；US 23季、TW 14季自各自研究錨點經過。
+   US 比較146季 TP3/TN122/FP9/FN12/未知0，收縮召回20%；TW 比較109季 TP5/TN50/FP8/FN12/未知34（收縮未知12），召回17.2%。
+   這不是四週期準確率，也不是投資績效或即時預測驗證。召回偏低，不宜以新模型單獨調整配置。
+   本次原始資料重播配置60/25/15，K2 識別未改變。保留歷史封存；舊發布包的確定性重算應使用對應舊版程式。
+
+Local tests:
+- 129 Python tests, 11 JS scripts PASS (workflow test suite).
+- Desktop/mobile intercepted-fetch Chromium UI tests PASS. Not real GitHub HTTPS/PWA.
+- Replayed saved V16.1h snapshot (derived from previously uploaded V16.1f verification ZIP): 75 bundle hashes/replay PASS, 74 archive blobs PASS, 7 forecast target records PASS.
+- Prior frozen model output reused; no claim of full fresh historical K2 rerun or new official data fetch.
+- No independent four-phase ground truth, point-in-time, return backtest or production GitHub validation.
+
+Deploy: commit all changed files and run the normal GitHub Actions workflow.
+Review: https://stevechengh.github.io/macro-research/?v=162_01
+Download: https://stevechengh.github.io/macro-research/verification_bundle.zip?v=162_01

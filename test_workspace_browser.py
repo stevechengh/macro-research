@@ -23,7 +23,7 @@ def run(site,preview=None):
             assert page.locator('#mr-home-host .cycle-card').count()==2
             assert page.locator('#mr-home-host .cycle-card .cycle-svg').count()==2
             assert page.locator('#mr-home-host .cycle-card .live').first.is_visible()
-            page.locator('#mr-home-host .cycle-card summary').first.click();assert page.locator('#mr-home-host .cycle-definition').first.is_visible();page.locator('#mr-home-host .cycle-card summary').first.click()
+            page.locator('#mr-home-host .cycle-card summary').filter(has_text='四週期定義與來源').first.click();assert page.locator('#mr-home-host .cycle-definition').first.is_visible();page.locator('#mr-home-host .cycle-card summary').filter(has_text='四週期定義與來源').first.click();page.locator('#mr-home-host .cycle-card summary').filter(has_text='近12季歷史路徑').first.click();assert page.locator('#mr-home-host .cycle-card table').first.is_visible();page.locator('#mr-home-host .cycle-card summary').filter(has_text='近12季歷史路徑').first.click()
             assert page.evaluate("typeof country==='undefined'"), 'legacy research should not start on home'
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2'),page.evaluate('[document.documentElement.scrollWidth,innerWidth]')
             assert page.locator('#river-widget').count()==0
