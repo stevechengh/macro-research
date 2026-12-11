@@ -1,22 +1,18 @@
-Macro Research V15.2 — QA Verification Engine
-Base: deployed V15.1j. Upload these 9 files to the existing repository root:
-  official_us.py
-  source_diagnostics.py
-  publish_web.py
-  qa_engine.py (new)
-  qa_checks.js (new)
-  index.html
-  sw.js
-  test_web.py
-  test_static_browser.py
-This README is for reference only. Keep all existing repository files, workflow, and configuration.
-Commit: V15.2 - Add automated QA verification and claims freshness separation
-After successful Actions deployment, inspect data/health.json and data/qa.json. Both must have patch 15.2 and matching generated timestamps. QA is regenerated on each build. No additional API key or package required (Python and Node already used by Actions).
-ICSA: preserve structurally validated historical rows even when the current observation is stale. Attempt a shorter official query when needed; combine only with exact overlapping values and continuous new weeks. Keep 21-day threshold and dated official release floor. Current decision remains blocked if stale. No hardcoded data inserted. History-only eligibility does not replace backtest sample or label requirements.
-QA-01: published structure, metadata, freshness and three dated reference observations, not full independent source/unit validation.
-QA-02: published spread and population relationships; selected growth calculations (embedded JS vs Python reference); synthetic missing-data, weekly average, correlation and deflation cases. Real raw-input deflation is not independently verified.
-QA-03/04/06: run existing synthetic engine regression suites; empirical economic calibration, real ETF validation, and point-in-time backtesting remain incomplete/blocked.
-QA-05: end-to-end report consistency remains NOT_TESTED.
-QA-07: static artifact checks; deployed HTTPS, real PWA and actual schedule remain NOT_TESTED.
-QA is diagnostic, not a blanket deployment block. Explicit structural and selected derived-data gates are exposed; overall INCOMPLETE is expected. Do not confuse historical reading eligibility with model/strategy certification.
-Local validation: 77 Python unit tests, 8 JS regression scripts, synthetic Chromium US/TW mobile test, deliberately corrupted calculation detection. No live official download or deployed HTTPS acceptance claimed.
+Macro Research V15.3 — Economic Model Validation (incremental patch)
+Baseline: V15.2 QA Verification Engine. 13 code/config files + this README.
+Upload 12 root files into repository root; update .github/workflows/publish.yml in its ORIGINAL directory (do not put publish.yml at root). Keep all other files. No API keys. Do not upload cache or _site.
+Commit: V15.3 - Retrospective model validation and snapshot archive
+
+What this release does:
+- data/model_validation.json: runs the EXACT embedded Theory/Historical/Calibration engines against QA-eligible published series. No synthetic source values in production. Taiwan official NDC peak/trough retrospective labels (1996–2023-04, peak exclusive/trough inclusive). US next-quarter real GDP negative QoQ proxy; NOT official recession. Model abstentions are separately counted and penalized in balanced accuracy. Chronological expanding training folds, disjoint test windows, training target before split; no changes to live parameters. Fixed k=2 and simple baseline are reported. Results on revised history with estimated release lag are exploratory, not point-in-time predictions. NDC inputs and labels overlap. Thresholds are engineering screens, not optimized or proven. US official labels and genuine point-in-time tests remain BLOCKED.
+- QA adds model evaluation results and four dated official reference values (TW score, CPI YoY, GDP YoY, PMI); not full independent verification.
+- ICSA: official dated PDF reports plus current release, explicit date/SA/identity checks, overlap and contiguous tail validation. Documented historical revision only with explicit old/new values + another matching week. Mixed vintages and provenance recorded. pdftotext optional (already on many Ubuntu runners); no bypass of stale policy. Missing PDF, mismatch, or gap retains old history. PDF layout verified against public reports; real download/parse pending deployment. No embedded observations used as fill.
+- Actions workflow adds separate data-only snapshot artifact with 30-day retention, subject to repository policy/storage. Failure doesn't block deployment. No raw cache or keys. No retroactive archive, no long-term durable store; archive_configured stays false, vintage mode disabled. Download/retain artifacts separately for long-term research. First artifact starts after deploy.
+- QA panel shows model results and report link. Service worker cache 15.3.
+
+Verification: 81 Python unittest cases, 9 JS regression suites, intercepted US/TW mobile browser tests passed. Synthetic cases deliberately test errors and missing data. Container DNS prevents live official download and actual website series inspection. Real performance, PDF extraction on GitHub, real HTTPS/PWA and artifact retention must be verified online. No economic forecast accuracy claimed.
+After both build and deploy succeed, inspect the same patch/generated in:
+https://stevechengh.github.io/macro-research/data/health.json?v=153_01
+https://stevechengh.github.io/macro-research/data/qa.json?v=153_01
+https://stevechengh.github.io/macro-research/data/model_validation.json?v=153_01
+Check GitHub Actions Artifacts: macro-snapshot-<run_id>-<attempt>.

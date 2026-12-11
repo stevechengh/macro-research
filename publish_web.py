@@ -6,6 +6,7 @@ import official_us as direct
 import official_market as om
 import source_diagnostics as sd
 import qa_engine as qa
+import model_validation as mv
 ROOT=pathlib.Path(__file__).resolve().parent
 CONFIG=json.loads((ROOT/'web_config.json').read_text())
 def declared_ids(html):
@@ -187,7 +188,7 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.2','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.3','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
     health['collection_summary']={'configured':len(status)-health['reason_counts'].get('not_approved',0),'disabled':health['reason_counts'].get('not_approved',0),'failed_configured':counts['failed']-health['reason_counts'].get('not_approved',0)}
     health['us_series_audit']={path[3:-5]:r['series_audit'] for path,r in status.items() if path.startswith('us/')}
     health['source_diagnostics']={path:r['source_diagnostics'] for path,r in status.items() if 'source_diagnostics' in r}
@@ -202,6 +203,16 @@ def build(out, collect=True):
             for k,audit in r.get('series_audit',{}).items():quality_by_id[k]=sd.quality(k,r,audit,coverage_rows.get(k))
     health['data_quality']={'scope':'coverage_and_collection_only','series':quality_by_id,'status_counts':{s:sum(v['status']==s for v in quality_by_id.values()) for s in sorted({v['status'] for v in quality_by_id.values()})},'flag_counts':{s:sum(s in v['flags'] for v in quality_by_id.values()) for s in sorted({f for v in quality_by_id.values() for f in v['flags']})},'not_vintage':True}
     report=qa.build_report(out,health)
+    model=mv.build(out,health,report)
+    save(out/'data'/'model_validation.json',model)
+    health['model_validation_summary']=mv.summary(model)
+    # Actual retrospective results are separate from point-in-time certification.
+    for region in ('US','TW'):
+        item=model[region]; st='FAIL' if model['status']=='ERROR' else item['status']
+        report['checks'].append(qa.check('model:'+region,'QA-03',st,'retrospective model evaluation',item.get('reason','Model runner failed'),sample_count=item.get('sample_count',0),target=item.get('target')))
+    report['counts']={s:sum(c['status']==s for c in report['checks']) for s in qa.STATES}
+    report['groups']={g:{s:sum(c['group']==g and c['status']==s for c in report['checks']) for s in qa.STATES} for g in report['groups']}
+    report['overall']='FAIL' if report['counts']['FAIL'] else 'INCOMPLETE' if any(report['counts'][s] for s in ('WARN','NOT_TESTED','BLOCKED')) else 'PASS'
     save(out/'data'/'qa.json',report)
     health['qa_summary']={k:report[k] for k in ('schema_version','patch','generated','overall','counts','groups','scope')}
     health['qa_summary']['url']='data/qa.json'

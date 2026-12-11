@@ -12,7 +12,11 @@ STATES=('PASS','WARN','FAIL','NOT_TESTED','BLOCKED')
 # Fed official table, All Banks SA, Q3 2026, checked 2026-12-11.
 REFERENCES={'DRBLACBS':('2026-07-01',1.27,'https://www.federalreserve.gov/releases/chargeoff/delallsa.htm'),
             'DRCLACBS':('2026-07-01',2.62,'https://www.federalreserve.gov/releases/chargeoff/delallsa.htm'),
-            'ICSA':('2026-12-05',193000,'https://www.dol.gov/sites/dolgov/files/OPA/newsreleases/ui-claims/20261767.pdf')}
+            'ICSA':('2026-12-05',193000,'https://www.dol.gov/sites/dolgov/files/OPA/newsreleases/ui-claims/20261767.pdf'),
+            'TW_SCORE':('2026-10-01',40,'https://www.ndc.gov.tw/nc_332_40723'),
+            'TW_CPI':('2026-11-01',2.53,'https://www.dgbas.gov.tw/News_Content.aspx?n=3602&s=236918'),
+            'TW_GDP':('2026-07-01',14.39,'https://www.dgbas.gov.tw/News_Content.aspx?n=3602&s=236908'),
+            'TW_PMI':('2026-11-01',58.6,'https://www.ndc.gov.tw/nc_333_40730')}
 BOUNDS={'UNRATE':(0,100),'TW_UNEMP':(0,100),'TW_PMI':(0,100),'TW_NMI':(0,100),'TW_SCORE':(9,45),
         'ICSA':(1000,20_000_000),'DRBLACBS':(0,100),'DRCLACBS':(0,100),'TW_OLD_SHARE':(0,100),
         'TW_DEP_RATIO':(0,300),'TW_POP_DIRECT':(15e6,30e6),'TW_WORKAGE_DIRECT':(6e6,26e6),
@@ -148,7 +152,7 @@ def build_report(out,health,run_suites=True,today=None):
     for script,group in suites.items():
         st,stdout,err=run_node(script) if run_suites else ('NOT_TESTED','','')
         add('fixture:'+script,group,st,'synthetic engine regression','Existing module regression; no empirical model certification',error=err[:200])
-    add('QA-03.1','QA-03','NOT_TESTED','empirical economic logic','Threshold calibration, contradictory evidence and causal claims require real historical research')
+    add('QA-03.1','QA-03','NOT_TESTED','empirical economic logic','Full economic theory and causal validity require independent empirical research; revised-data model report is separate')
     add('QA-04.1','QA-04','BLOCKED' if 'USREC' not in rows_by or not health.get('archive_configured') else 'NOT_TESTED','point-in-time backtest','Official recession labels and as-of vintages required for leakage-controlled empirical evaluation',labels_available='USREC' in rows_by,vintage_archive=bool(health.get('archive_configured')))
     for name,r in health.get('research_coverage',{}).items():
         add('coverage:'+name,'QA-04','BLOCKED' if not r.get('common_count') else 'PASS' if r.get('research_eligible') else 'WARN','coverage threshold only','Continuous sample gate, not backtest performance',longest=r.get('longest_contiguous_periods'),minimum=r.get('minimum_research_periods'),current_window_eligible=r.get('current_window_eligible'))

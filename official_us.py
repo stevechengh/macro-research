@@ -666,8 +666,14 @@ def get_demand(group, bls=None):
             return get_mtis_history(rel.download)
         elif group=='CLAIMS':
             rows,diagnostics=_get_claims()
+            import claims_release
+            sources={}
+            if not sd.freshness('ICSA',dt.date.fromisoformat(rows[-1][0]),'W')['recent_observation']:
+                rows,sources,attempts=claims_release.extend(rows,rel.download,dt.date.today())
+                diagnostics.append({'stage':'official PDF tail','attempts':attempts,'added_dates':sources})
+                validate_claims_history(rows,dt.date.today())
             age=(dt.date.today()-dt.date.fromisoformat(rows[-1][0])).days
-            return {'series':{'ICSA':rows},'source':labels[group]+' (revised history)','url':urls[group],'source_diagnostics':diagnostics,'history_warning':f'Latest observation {age} days old; historical only until current freshness passes' if not sd.freshness('ICSA',dt.date.fromisoformat(rows[-1][0]),'W')['recent_observation'] else ''}
+            return {'series':{'ICSA':rows},'source':labels[group]+(' (HTML history + PDF releases; mixed vintages)' if sources else ' (revised history)'),'url':urls[group],'source_diagnostics':diagnostics,'observation_sources':sources,'history_warning':f'Latest observation {age} days old; historical only until current freshness passes' if not sd.freshness('ICSA',dt.date.fromisoformat(rows[-1][0]),'W')['recent_observation'] else ('PDF tail contains mixed vintages' if sources else '')}
         elif group=='RETAIL':
             if not bls or bls.get('state') not in ('live','recent_cache') or not bls.get('series',{}).get('CPIAUCSL'):raise ValueError('Valid current BLS CPI required for real retail sales')
             rows=real_retail(parse_nominal_retail(rel.download(urls[group])),bls['series']['CPIAUCSL'])

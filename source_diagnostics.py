@@ -133,7 +133,7 @@ def quality(id, record, audit, rows=None):
         # 60 months is the local structural-research target, not agency methodology.
         target=60 if id in ('TW_POP_DIRECT','TW_WORKAGE_DIRECT','TW_OLD_SHARE','TW_DEP_RATIO','TW_PROD_DIRECT','TW_HOURS_DIRECT') else {'M':24,'Q':12,'W':52,'D':60}.get(audit.get('frequency'),2)
         if count<target:flags.append('INSUFFICIENT_HISTORY')
-        if id=='ISRATIO' and 'mixed vintages' in record.get('source',''):flags.append('MIXED_VINTAGES')
+        if id in ('ISRATIO','ICSA') and 'mixed vintages' in record.get('source',''):flags.append('MIXED_VINTAGES')
         if record.get('history_warning'):flags.append('HISTORY_WARNING')
         if not flags:flags.append('VALID')
     return {'status':flags[0],'flags':flags,'known_source_missing':known,'unexplained_missing_periods':max(0,missing-len(known)) if missing is not None else None,'count':count,'first':audit.get('first',''),'last':audit.get('last',''),'collection_state':state,'coverage_only':True,'numeric_validation':'not_independently_verified','freshness_policy':audit.get('policy'),'expected_latest_period':audit.get('expected_latest_period'),'max_age_days':audit.get('max_age_days'),'history_target_months':60 if id in ('TW_POP_DIRECT','TW_WORKAGE_DIRECT','TW_OLD_SHARE','TW_DEP_RATIO','TW_PROD_DIRECT','TW_HOURS_DIRECT') else None}
