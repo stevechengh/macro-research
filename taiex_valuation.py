@@ -4,6 +4,7 @@ Revised historical series; publication date metadata is not a complete historica
 """
 import calendar,csv,datetime as dt,io,json,math,re,statistics,unicodedata
 import reliability as rel
+import valuation_history as vh
 SOURCES={'pe':{'dataset':'104039','field':'本益比','name':'證期局 t24 上市股票每股市值、本益比、週轉率之比較'},'index':{'dataset':'104142','field':'台灣加權指數','name':'證期局 t30 各國證券市場股價指數比較（月底）'}}
 for v in SOURCES.values():
     v.update(url='https://stat.fsc.gov.tw/api/v1/public/datasets/'+v['dataset']+'/export',metadata='https://data.gov.tw/dataset/'+v['dataset'],license='政府資料開放授權條款第1版 https://data.gov.tw/license')
@@ -191,13 +192,21 @@ def collect(enabled=True):
             if not enabled:r={'state':'failed','error':'no-network build','rows':[]}
             else:
                 def loader():
-                    new=parse(rel.download(spec['url']),k) if family=='FSC' else load_dgbas(spec,k,dt.datetime.now(TZ_TW).date())
-                    return preserve_history(rel.readcache(key),new,k)
-                r=rel.cached(key,loader,False)
-            dest[k]={**spec,**{a:r[a] for a in ('state','error','fetched','rows','skipped','selected_label','retained_months','history_note','observed_months','query_mode','query_url','full_table_error') if a in r}}
+                    new=vh.fsc_load(spec,k,parse,norm) if family=='FSC' else load_dgbas(spec,k,dt.datetime.now(TZ_TW).date())
+                    new=preserve_history(rel.readcache(key),new,k)
+                    if family=='FSC':
+                        try:
+                            seed=vh.seed(k,parse)
+                            if seed:
+                                merged=preserve_history(seed,new,k)
+                                new={**merged,'seed_sha256':seed['seed_sha256'],'seed_retrieved_on':seed['seed_retrieved_on']}
+                        except Exception as e:new={**new,'seed_error':rel.error_text(e)}
+                    return new
+                r=rel.cached(key,loader,bool((rel.readcache(key) or {}).get('restored_from_archive')))
+            dest[k]={**spec,**{a:r[a] for a in ('state','error','fetched','rows','skipped','selected_label','retained_months','history_note','observed_months','query_mode','query_url','full_table_error','pagination_note','reported_total','seed_sha256','seed_retrieved_on','seed_error','source_conflict') if a in r}}
             dest[k].setdefault('rows',[])
-    daily=rel.cached('TWSE_TAIEX_DAILY',lambda:parse_daily(rel.download(DAILY['url']),dt.datetime.now(TZ_TW).date()),False) if enabled else {'state':'failed','error':'no-network build','rows':[]}
-    return {'schema_version':3,'sources':result,'history':history,'daily':{**DAILY,**{k:daily[k] for k in ('state','error','fetched','rows') if k in daily},'rows':daily.get('rows',[])}}
+    daily=rel.cached('TWSE_TAIEX_DAILY',lambda:vh.preserve_daily(rel.readcache('TWSE_TAIEX_DAILY'),parse_daily(rel.download(DAILY['url']),dt.datetime.now(TZ_TW).date())),bool((rel.readcache('TWSE_TAIEX_DAILY') or {}).get('restored_from_archive'))) if enabled else {'state':'failed','error':'no-network build','rows':[]}
+    return {'schema_version':3,'sources':result,'history':history,'daily':{**DAILY,**{k:daily[k] for k in ('state','error','fetched','rows','retained_days') if k in daily},'rows':daily.get('rows',[])}}
 
 def quantile(vals,p):
     a=sorted(vals);x=(len(a)-1)*p;i=int(x);return a[i]+(a[min(i+1,len(a)-1)]-a[i])*(x-i)
@@ -221,7 +230,7 @@ def evaluate(doc,asof):
                 all_months.add(m)
                 if end(m)<=today and a<=today:seen[m]={**r,'provider':family,'available_on':a.isoformat()}
             bykind[k]=seen
-            diagnostics[family+'_'+k]={'state':obj.get('state'),'count':len(seen),'first':min(seen,default=None),'last':max(seen,default=None),'error':obj.get('error',''),'retained_months':obj.get('retained_months',0),'url':obj.get('query_url',src['url']),'query_mode':obj.get('query_mode'),'full_table_error':obj.get('full_table_error','')}
+            diagnostics[family+'_'+k]={'state':obj.get('state'),'count':len(seen),'first':min(seen,default=None),'last':max(seen,default=None),'error':obj.get('error',''),'retained_months':obj.get('retained_months',0),'url':obj.get('query_url',src['url']),'query_mode':obj.get('query_mode'),'full_table_error':obj.get('full_table_error',''),'pagination_note':obj.get('pagination_note',''),'reported_total':obj.get('reported_total'),'seed_sha256':obj.get('seed_sha256'),'seed_retrieved_on':obj.get('seed_retrieved_on'),'seed_error':obj.get('seed_error','')}
         families[family]=bykind
     f,g=families['FSC'],families['DGBAS'];cross={}
     for k in SOURCES:
@@ -258,6 +267,6 @@ def evaluate(doc,asof):
         for k in SOURCES:
             family=latest['providers'][k];obj=(doc['sources'] if family=='FSC' else doc['history'])[k]
             if obj.get('state') not in ('live','recent_cache'):reasons.append(k+'：最新資料來源未成功更新')
-    if any(c['mismatches'] for c in cross.values()):reasons.append('官方來源重疊數值不一致，暫停估值調整')
+    if any(c['mismatches'] for c in cross.values()) or any(doc['sources'][k].get('source_conflict') for k in SOURCES):reasons.append('官方來源重疊數值不一致，暫停估值調整')
     if not compatible and any(g[k] for k in SOURCES) and (not latest or latest['rank'] is None or (today-end(latest['month'])).days>MAX_AGE):reasons.append('主計總處歷史資料與證期局重疊月份不足或數值不一致，禁止混接')
     return {'status':'VALID' if not reasons else 'UNKNOWN','reasons':reasons,'latest':latest,'valuation':bucket(latest['rank']) if not reasons else 'UNKNOWN','points':points,'window_months':WINDOW,'min_prior':MIN,'scope':'月資料；上市市場本益比代理加權指數估值，不是官方指數EPS；歷史修訂資料、非真正逐日即時或前瞻回測。','sources':SOURCES,'history_sources':DGBAS,'diagnostics':diagnostics,'crosscheck':cross,'daily_index':evaluate_daily(doc,asof),'index_history':[{'month':m,'index':r['value']} for m,r in sorted(idx.items())]}

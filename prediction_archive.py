@@ -40,14 +40,14 @@ def stage(site,archive,run):
     if (data/'prediction_ledger.json').exists() and read(data/'prediction_ledger.json')!=ledger(model):raise ValueError('prediction ledger mismatch')
     files={}
     paths={p.relative_to(data).as_posix():p for p in sorted(data.rglob('*.json'))}
-    if model['patch'] in ('15.4b','16.0-rc1','16.1','16.1a','16.1b'):
+    if model['patch'] in ('15.4b','16.0-rc1','16.1','16.1a','16.1b','16.1c'):
         from report_exports import ARTIFACTS
         rqa=read(data/'research_report_qa.json')
         for name in ARTIFACTS:
             p=site/name
             if digest(p.read_bytes())!=rqa.get('artifact_sha256',{}).get(name):raise ValueError('report artifact mismatch: '+name)
             paths['report_artifacts/'+name]=p
-    if model['patch'] in ('16.1','16.1a','16.1b'):
+    if model['patch'] in ('16.1','16.1a','16.1b','16.1c'):
         dqa=read(data/'investment_decision_qa.json')
         for name,key in [('index.html','homepage_sha256'),('research.html','research_html_sha256')]:
             p=site/name
@@ -68,7 +68,7 @@ def receipt(site,run,status,commit=None,integrity=None,workflow=None):
     data=site/'data';h=read(data/'health.json');m=read(data/'model_validation.json');q=read(data/'qa.json')
     info={'run':run,'status':status,'commit':commit,'branch':'macro-vintage-archive','point_in_time_ready':False,'integrity':integrity,'note':'Verified storage is not verified forecasting; no independent matured outcome evaluation yet.'}
     if status not in ('NOT_ENABLED','FAILED','VERIFIED_REMOTE_COMMIT','PENDING_WORKFLOW'):raise ValueError('invalid archive status')
-    if m['patch'] in ('16.0-rc1','16.1','16.1a','16.1b'):
+    if m['patch'] in ('16.0-rc1','16.1','16.1a','16.1b','16.1c'):
         info.update(patch=m['patch'],generated=m['generated'],workflow=workflow,finalized=status!='PENDING_WORKFLOW' and bool(workflow))
     h['archive_receipt']=info;m['archive']['receipt']=info;q['archive_receipt']=info
     (data/'archive_receipt.json').write_bytes(encoded(info))

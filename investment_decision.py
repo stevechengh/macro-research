@@ -5,7 +5,8 @@ Deterministic rule policy, distinct from frozen economic model identity.
 import datetime as dt, hashlib, json, math
 from pathlib import Path
 import taiex_valuation as tv
-PATCH='16.1b'; POLICY='V16.1-allocation-01'
+import valuation_river as vr
+PATCH='16.1c'; POLICY='V16.1-allocation-01'
 PRESETS={'RECOVERY':(80,15,5),'GROWTH':(75,15,10),'OVERHEAT':(45,30,25),'CONTRACTION':(30,45,25),'MIXED':(60,25,15)}
 ADJUST={'VERY_LOW':10,'LOW':5,'FAIR':0,'HIGH':-10,'VERY_HIGH':-20,'UNKNOWN':0}
 LABEL={'RECOVERY':'復甦候選','GROWTH':'溫和成長','OVERHEAT':'成長與通膨壓力','CONTRACTION':'收縮／防禦','MIXED':'訊號分歧／轉折未明','UNKNOWN':'核心資料不足'}
@@ -132,13 +133,14 @@ def build(site,h,q,m,report,rqa,valuation_input):
     return {'schema_version':1,'patch':PATCH,'generated':generated,'policy':POLICY,'policy_sha256':sha(Path(__file__).read_bytes()),'production_model':'K2','promotion_gate':'BLOCKED','status':'BLOCKED' if not alloc else 'RESEARCH_ONLY','regime':r,'regime_label':LABEL[r],'action':action,'allocation':alloc,'regions':{'US':u,'TW':t},'credit':{'state':credit,'metrics':[a,b,spread],'scope':'銀行逾期率6個月變化；利差僅背景，非信用利差'},'inflation':{'state':inf,'metrics':infl,'scope':'最新年增率與3個月前比較，±0.3pp工程門檻'},'valuation':val,'valuation_input_sha256':sha(encode(valuation_input)),'macro_input_sha256':m.get('input_payload_sha256',{}),'model_identity':m.get('model_identity'),'report_sha256':rqa.get('report_sha256'),'reasons':reasons,'limitations':limits,'triggers':{'increase':'美台活動轉為廣泛正向、3M風險不再分歧，信用壓力未觸發且估值不偏高。若現有資料不足，維持觀察。','decrease':'活動同步轉負、信用逾期壓力或衝擊規則觸發；或月度估值上升進入較高百分位。'},'scope':'deterministic research policy; no investment return validation; no automatic trading or personal portfolio inputs'}
 
 def audit(site,h,q,m,report,rqa,doc,result):
-    errors=[]
+    errors=[];river_qa={}
     try:
         expected=build(site,h,q,m,report,rqa,doc)
         if expected!=result:errors.append('decision deterministic replay mismatch')
         a=result.get('allocation')
         if a and (any(type(a[k])!=int or not 0<=a[k]<=100 for k in ('stock','bond','cash')) or sum(a[k] for k in ('stock','bond','cash'))!=100):errors.append('invalid allocation sum')
+        river_qa=vr.audit(result['valuation'],h['generated']);errors.extend(river_qa['errors'])
         for p in result['valuation']['points']:
             if p['bands'] and (p['bands']!=sorted(p['bands']) or any(not math.isclose(x,p['implied_earnings']*y,rel_tol=1e-12) for x,y in zip(p['bands'],p['band_pe']))):errors.append('invalid valuation bands')
     except (OSError,ValueError,KeyError,TypeError,ArithmeticError) as e:errors.append(str(e))
-    return {'schema_version':1,'patch':PATCH,'generated':h['generated'],'status':'FAIL' if errors else 'BLOCKED' if result.get('status')=='BLOCKED' else 'PASS','errors':errors,'valuation_status':result.get('valuation',{}).get('status'),'valuation_diagnostics':result.get('valuation',{}).get('diagnostics',{}),'valuation_crosscheck':result.get('valuation',{}).get('crosscheck',{}),'daily_index_status':result.get('valuation',{}).get('daily_index',{}).get('status','UNAVAILABLE'),'decision_sha256':sha(encode(result)),'scope':'policy, arithmetic and evidence replay only; not investment performance or independent source certification'}
+    return {'schema_version':1,'patch':PATCH,'generated':h['generated'],'status':'FAIL' if errors else 'BLOCKED' if result.get('status')=='BLOCKED' else 'PASS','errors':errors,'valuation_status':result.get('valuation',{}).get('status'),'valuation_diagnostics':result.get('valuation',{}).get('diagnostics',{}),'valuation_crosscheck':result.get('valuation',{}).get('crosscheck',{}),'daily_index_status':result.get('valuation',{}).get('daily_index',{}).get('status','UNAVAILABLE'),'river_qa':river_qa,'decision_sha256':sha(encode(result)),'scope':'policy, arithmetic and evidence replay only; not investment performance or independent source certification'}

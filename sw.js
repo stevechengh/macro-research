@@ -1,5 +1,5 @@
 /* Scoped PWA, network first. Home and research cached separately; decision is hidden on offline/mixed snapshot. */
-const PREFIX='macro-v15-'+self.registration.scope+'-',CACHE=PREFIX+'16.1b';
+const PREFIX='macro-v15-'+self.registration.scope+'-',CACHE=PREFIX+'16.1c';
 const path=p=>new URL(p,self.registration.scope).href;
 self.addEventListener('install',e=>e.waitUntil((async()=>{let c=await caches.open(CACHE);await c.addAll(['index.html','research.html','manifest.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png'].map(path));await self.skipWaiting()})()));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(let k of await caches.keys())if(k.startsWith(PREFIX)&&k!==CACHE)await caches.delete(k);await self.clients.claim()})()));
