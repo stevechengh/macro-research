@@ -32,6 +32,24 @@ class DecisionTests(unittest.TestCase):
     def test_stale_missing_conflict(self):
         d=fixture();self.assertEqual(tv.evaluate(d,'2025-05-01')['valuation'],'UNKNOWN');d['sources']['index']['state']='fallback_cache';self.assertEqual(tv.evaluate(d,'2025-01-15')['status'],'UNKNOWN');d['sources']['index']['state']='live';d['sources']['index']['rows'].pop();self.assertEqual(tv.evaluate(d,'2025-01-15')['valuation'],'UNKNOWN')
         d=fixture();d['sources']['pe']['rows'].pop(-2);self.assertEqual(tv.evaluate(d,'2025-01-15')['valuation'],'UNKNOWN');d=fixture(60);self.assertEqual(tv.evaluate(d,'2015-01-15')['valuation'],'UNKNOWN')
+    def test_dgbas_metadata_and_missing_months(self):
+        for k,spec in tv.DGBAS.items():
+            obj={'structure':{'name':spec['name'],'dimensions':{'series':[{'values':[{'name':'其他'},{'name':spec['labels'][0]}]}],'observation':[{'values':[{'id':'2024'},{'id':'2024-Q4'},{'id':'2024-M11'},{'id':'2024-M12'},{'id':'2025-M01'}]}]}},'data':{'series':{'1':{'observations':{'0':[99],'1':[99],'2':[20],'3':[],'4':[22]}}}}}
+            out=tv.parse_dgbas(json.dumps(obj).encode(),k,'2025-01-15');self.assertEqual(out['rows'],[{'month':'2024-11','value':20.,'announced':None,'observed_on':'2025-01-15'}]);self.assertEqual(out['observed_months'],['2024-11','2024-12'])
+            obj['structure']['name']='錯誤統計表'
+            with self.assertRaises(ValueError):tv.parse_dgbas(json.dumps(obj).encode(),k,'2025-01-15')
+    def test_history_recovery_and_conflict(self):
+        d=fixture();d['schema_version']=2;d['history']={}
+        for k,spec in tv.DGBAS.items():
+            rows=d['sources'][k]['rows'];d['history'][k]={**spec,'rows':[{**r,'announced':None,'observed_on':'2025-01-15'} for r in rows],'state':'live'};d['sources'][k]['rows']=rows[-3:]
+        out=tv.evaluate(d,'2025-01-15');self.assertEqual(out['status'],'VALID');self.assertEqual(out['latest']['prior_paired_count'],120);self.assertEqual(len(out['points']),180);self.assertEqual(out['crosscheck']['pe']['overlap'],3);self.assertEqual(out['points'][0]['announced'],None);self.assertEqual(out['latest']['providers']['pe'],'FSC');self.assertIn('<svg',dd.river(out))
+        bad=copy.deepcopy(d);bad['history']['pe']['rows'][-1]['value']+=1;self.assertEqual(tv.evaluate(bad,'2025-01-15')['valuation'],'UNKNOWN')
+        bad=copy.deepcopy(d);bad['sources']['index']['observed_months']=['2024-09','2024-10','2024-11','2024-12'];self.assertEqual(tv.evaluate(bad,'2025-01-15')['valuation'],'UNKNOWN')
+        bad=copy.deepcopy(d);bad['history']['index']['rows']=bad['history']['index']['rows'][-50:];self.assertEqual(tv.evaluate(bad,'2025-01-15')['valuation'],'UNKNOWN')
+    def test_preserve_verified_history_only(self):
+        rows=fixture(15)['sources']['pe']['rows'];old={'rows':rows};new={'rows':rows[-3:],'observed_months':[r['month'] for r in rows[-3:]]};self.assertEqual(len(tv.preserve_history(old,new,'pe')['rows']),15)
+        bad=copy.deepcopy(new);bad['rows'][-1]['value']+=1;self.assertEqual(len(tv.preserve_history(old,bad,'pe')['rows']),3)
+        bad=copy.deepcopy(new);bad['rows'].pop(1);self.assertEqual(len(tv.preserve_history(old,bad,'pe')['rows']),14)
     def test_credit_inflation_boundaries(self):
         self.assertEqual(ide.credit_state({'delta':None},{'delta':.1}),'UNKNOWN');self.assertEqual(ide.credit_state({'delta':.1},{'delta':.1}),'STRESS');self.assertEqual(ide.credit_state({'delta':.3},{'delta':-.1}),'STRESS');self.assertEqual(ide.credit_state({'delta':-.2},{'delta':0}),'EASING');self.assertEqual(ide.inflation_state([{'value':3,'delta':.5}]*3),'RISING');self.assertEqual(ide.inflation_state([{'value':3,'delta':.5},{'value':2,'delta':-.6}]),'MIXED')
     def test_five_regimes_and_unknown(self):

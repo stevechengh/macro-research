@@ -2,12 +2,22 @@
 Metadata: https://data.gov.tw/dataset/104039 and /104142, Government Open Data License v1.
 Revised historical series; publication date metadata is not a complete historical vintage.
 """
-import calendar,csv,datetime as dt,io,math,re,statistics,unicodedata
+import calendar,csv,datetime as dt,io,json,math,re,statistics,unicodedata
 import reliability as rel
 SOURCES={'pe':{'dataset':'104039','field':'本益比','name':'證期局 t24 上市股票每股市值、本益比、週轉率之比較'},'index':{'dataset':'104142','field':'台灣加權指數','name':'證期局 t30 各國證券市場股價指數比較（月底）'}}
 for v in SOURCES.values():
     v.update(url='https://stat.fsc.gov.tw/api/v1/public/datasets/'+v['dataset']+'/export',metadata='https://data.gov.tw/dataset/'+v['dataset'],license='政府資料開放授權條款第1版 https://data.gov.tw/license')
 WINDOW=120; MIN=108; MAX_AGE=75
+DGBAS_BASE='https://nstatdb.dgbas.gov.tw/dgbasAll/webMain.aspx?sdmx/'
+DGBAS={
+ 'pe':{'table':'A110401010','name':'上市股票平均每股市值及獲利概況','labels':['本益比','本益比(%)','本益比(倍)']},
+ 'index':{'table':'A110501010','name':'各國證券市場股價指數比較','labels':['台灣加權指數','台灣加權指數(點)','台灣加權指數(月底)','台灣加權指數(月底)(點)']},
+}
+for spec in DGBAS.values():
+    spec['url']=DGBAS_BASE+spec['table']+'/'
+    spec['license']='主計總處政府網站資料開放宣告 https://www.stat.gov.tw/cp.aspx?n=3164'
+    spec['scope']='公開統計 API；原始公告日未提供，僅記錄取得日；修訂歷史資料'
+
 
 def norm(x):return re.sub(r'\s+','',unicodedata.normalize('NFKC',str(x or ''))).replace('臺','台')
 def period(s):
@@ -39,7 +49,7 @@ def parse(raw,kind):
     reader=csv.reader(io.StringIO(text));header=[norm(x) for x in next(reader,[])];field=SOURCES[kind]['field']
     required=['年月','公告日期',field]
     if any(header.count(k)!=1 for k in required):raise ValueError('FSC '+kind+' unexpected header')
-    i,j,k=(header.index(x) for x in required);seen={};skipped=0
+    i,j,k=(header.index(x) for x in required);seen={};skipped=0;observed=set()
     for row in reader:
         if not any(norm(x) for x in row):continue
         if len(row)!=len(header):raise ValueError('FSC row width mismatch')
@@ -47,6 +57,7 @@ def parse(raw,kind):
         if m is None:
             if re.fullmatch(r'(?:\d{2,4}年?|\d{3,4}00)',s):skipped+=1;continue # annual rows not monthly observations
             raise ValueError('FSC invalid monthly period')
+        observed.add(m)
         if v in ('','-','--','—','…','N/A','NA','不適用'):skipped+=1;continue
         try:n=float(v)
         except ValueError:raise ValueError('FSC invalid numeric cell')
@@ -60,48 +71,135 @@ def parse(raw,kind):
         if m in seen and seen[m]!=item:raise ValueError('FSC conflicting monthly duplicate')
         seen[m]=item
     if not seen:raise ValueError('FSC no monthly observations')
-    return {'rows':list(sorted(seen.values(),key=lambda r:r['month'])),'skipped':skipped}
+    return {'rows':list(sorted(seen.values(),key=lambda r:r['month'])),'skipped':skipped,'observed_months':sorted(observed)}
+
+def parse_dgbas(raw,kind,observed_on):
+    """Documented DGBAS API-JSON full table. Select by metadata, never column number.
+    Monthly IDs only; year and quarter records are never converted to months.
+    Acquisition day is not the original release date.
+    """
+    spec=DGBAS[kind];doc=json.loads(raw);structure=doc['structure']
+    if norm(structure['name'])!=norm(spec['name']):raise ValueError('DGBAS table title mismatch')
+    dims=structure['dimensions'];series=dims['series'];obs=dims['observation']
+    if not isinstance(series,list) or not series:raise ValueError('DGBAS series dimensions missing')
+    if isinstance(obs,list):
+        if len(obs)!=1:raise ValueError('DGBAS ambiguous time dimension')
+        obs=obs[0]
+    # Documentation: series index uses zero-based positions of dimension values, not their IDs.
+    if len(series)>1 and any(len(x['values'])!=1 for x in series[1:]):raise ValueError('DGBAS unexpected multiple classifications')
+    vals=series[0]['values'];matches=[i for i,x in enumerate(vals) if norm(x['name']) in spec['labels']]
+    if len(matches)!=1:raise ValueError('DGBAS required indicator name missing/ambiguous')
+    key=':'.join(map(str,[matches[0]]+[0]*(len(series)-1)))
+    entries=doc['data']['series'][key]['observations'];time_values=obs['values']
+    if not isinstance(entries,dict):raise ValueError('DGBAS unsupported observation structure')
+    today=dt.date.fromisoformat(observed_on);rows={};observed=set();skipped=0
+    for pos,cell in entries.items():
+        if not re.fullmatch(r'0|[1-9][0-9]*',str(pos)) or int(pos)>=len(time_values):raise ValueError('DGBAS invalid observation position')
+        tid=str(time_values[int(pos)]['id']);m=re.fullmatch(r'(\d{4})-M(0?[1-9]|1[0-2])',tid)
+        if not m:continue
+        month=f'{int(m[1]):04}-{int(m[2]):02}'
+        if end(month)>today:continue
+        if month in observed:raise ValueError('DGBAS duplicate monthly period')
+        observed.add(month)
+        if cell is None or cell==[]:skipped+=1;continue
+        if not isinstance(cell,list):raise ValueError('DGBAS invalid observation cell')
+        v=cell[0]
+        if v is None or (isinstance(v,str) and norm(v) in ('','-','--','—','…','...','N/A','NA','不適用')):skipped+=1;continue
+        if isinstance(v,bool):raise ValueError('DGBAS nonnumeric cell')
+        n=float(str(v).replace(',',''))
+        if not math.isfinite(n) or n>(500 if kind=='pe' else 1000000):raise ValueError('DGBAS value out of bounds')
+        if n<=0:
+            if kind=='pe':skipped+=1;continue
+            raise ValueError('DGBAS invalid index')
+        rows[month]={'month':month,'value':n,'announced':None,'observed_on':observed_on}
+    if not rows:raise ValueError('DGBAS no monthly observations')
+    return {'rows':sorted(rows.values(),key=lambda r:r['month']),'observed_months':sorted(observed),'skipped':skipped,'selected_label':vals[matches[0]]['name']}
+
+def preserve_history(old,new,kind):
+    """Retain only omitted older months of the same source. Do not fill explicit gaps,
+    resurrect invalid observations or silently combine conflicting vintages.
+    """
+    if not old or not old.get('rows') or not new.get('rows'):return new
+    a={r['month']:r for r in old['rows']};b={r['month']:r for r in new['rows']};overlap=set(a)&set(b)
+    # New releases may revise values. In that case keep new data only, no unverified splice.
+    if len(overlap)<2 or any(abs(a[m]['value']-b[m]['value'])>(.011 if kind=='pe' else .02) for m in overlap):return {**new,'retained_months':0,'history_note':'No splice: insufficient or revised overlap'}
+    observed=set(new.get('observed_months',b));earliest=min(observed)
+    retained={m:r for m,r in a.items() if m<earliest and m not in observed}
+    return {**new,'rows':sorted([*retained.values(),*b.values()],key=lambda r:r['month']),'retained_months':len(retained),'history_note':'Older omitted rows retained after overlap check'}
 
 def collect(enabled=True):
-    result={}
+    result={};history={}
     for k,src in SOURCES.items():
-        if not enabled:r={'state':'failed','error':'no-network build','rows':[]}
-        else:
-            def loader():return parse(rel.download(src['url']),k)
-            r=rel.cached('FSC_TAIEX_'+k,loader,False)
-        # Keep only the required public data columns and state, not other countries or raw cache.
-        result[k]={**src,**{a:r[a] for a in ('state','error','fetched','rows','skipped') if a in r}}
-        result[k].setdefault('rows',[])
-    return {'schema_version':1,'sources':result}
+        for family,spec,dest,key in [('FSC',src,result,'FSC_TAIEX_'+k),('DGBAS',DGBAS[k],history,'DGBAS_TAIEX_'+k)]:
+            if not enabled:r={'state':'failed','error':'no-network build','rows':[]}
+            else:
+                def loader():
+                    raw=rel.download(spec['url']);new=parse(raw,k) if family=='FSC' else parse_dgbas(raw,k,dt.datetime.now(dt.timezone.utc).date().isoformat())
+                    return preserve_history(rel.readcache(key),new,k)
+                r=rel.cached(key,loader,False)
+            dest[k]={**spec,**{a:r[a] for a in ('state','error','fetched','rows','skipped','selected_label','retained_months','history_note','observed_months') if a in r}}
+            dest[k].setdefault('rows',[])
+    return {'schema_version':2,'sources':result,'history':history}
 
 def quantile(vals,p):
     a=sorted(vals);x=(len(a)-1)*p;i=int(x);return a[i]+(a[min(i+1,len(a)-1)]-a[i])*(x-i)
 def bucket(p):return 'VERY_LOW' if p<10 else 'LOW' if p<30 else 'FAIR' if p<70 else 'HIGH' if p<90 else 'VERY_HIGH'
 def evaluate(doc,asof):
-    today=dt.date.fromisoformat(asof[:10]);maps={};reasons=[]
-    for k,src in SOURCES.items():
-        obj=doc['sources'][k];seen={}
-        if any(obj.get(n)!=v for n,v in src.items()):raise ValueError('valuation source identity mismatch')
-        for r in obj.get('rows',[]):
-            m=r['month'];a=dt.date.fromisoformat(r['announced']);n=r['value']
-            if not isinstance(n,(int,float)) or isinstance(n,bool) or not math.isfinite(n) or not 0<n<=(500 if k=='pe' else 1000000) or not re.fullmatch(r'\d{4}-\d{2}',m) or a<end(m) or m in seen:raise ValueError('invalid valuation record')
-            if end(m)<=today and a<=today:seen[m]=r
-        maps[k]=seen
-        if obj.get('state') not in ('live','recent_cache'):reasons.append(src['name']+'：未取得有效新資料')
+    today=dt.date.fromisoformat(asof[:10]);maps={};reasons=[];diagnostics={};families={}
+    if doc.get('schema_version') not in (1,2):raise ValueError('valuation schema')
+    for family,srcs,objs in [('FSC',SOURCES,doc['sources']),('DGBAS',DGBAS,doc.get('history',{}))]:
+        bykind={}
+        for k,src in srcs.items():
+            obj=objs.get(k)
+            if obj is None:
+                if family=='FSC' or doc.get('schema_version')==2:raise ValueError('missing valuation source')
+                bykind[k]={};continue
+            if any(obj.get(n)!=v for n,v in src.items()):raise ValueError('valuation source identity mismatch')
+            seen={};all_months=set()
+            for r in obj.get('rows',[]):
+                m=r['month'];n=r['value'];a=dt.date.fromisoformat(r['announced'] if family=='FSC' else r['observed_on'])
+                if family=='DGBAS' and r.get('announced') is not None:raise ValueError('DGBAS release date must be unknown')
+                if not isinstance(n,(int,float)) or isinstance(n,bool) or not math.isfinite(n) or not 0<n<=(500 if k=='pe' else 1000000) or not re.fullmatch(r'\d{4}-\d{2}',m) or a<end(m) or m in all_months:raise ValueError('invalid valuation record')
+                all_months.add(m)
+                if end(m)<=today and a<=today:seen[m]={**r,'provider':family,'available_on':a.isoformat()}
+            bykind[k]=seen
+            diagnostics[family+'_'+k]={'state':obj.get('state'),'count':len(seen),'first':min(seen,default=None),'last':max(seen,default=None),'error':obj.get('error',''),'retained_months':obj.get('retained_months',0),'url':src['url']}
+        families[family]=bykind
+    f,g=families['FSC'],families['DGBAS'];cross={}
+    for k in SOURCES:
+        overlap=sorted(set(f[k])&set(g[k]));tol=.011 if k=='pe' else .02
+        mismatch=[{'month':m,'fsc':f[k][m]['value'],'dgbas':g[k][m]['value']} for m in overlap if abs(f[k][m]['value']-g[k][m]['value'])>tol]
+        cross[k]={'overlap':len(overlap),'mismatches':mismatch,'tolerance':tol,'status':'PASS' if len(overlap)>=2 and not mismatch else 'WARN'}
+    compatible=all(c['status']=='PASS' for c in cross.values())
+    # Only after both indicators match, splice complementary months. FSC wins overlaps
+    # (original announcement date is available). No cross-source substitution otherwise.
+    for k in SOURCES:
+        explicit_missing=set(doc['sources'][k].get('observed_months',[]))-set(r['month'] for r in doc['sources'][k].get('rows',[]))
+        maps[k]={**({m:r for m,r in g[k].items() if m not in explicit_missing} if compatible else {}),**f[k]}
+    if not compatible and any(g[k] for k in SOURCES):diagnostics['history_gate']='BLOCKED: insufficient/mismatched overlapping data; FSC only'
+    elif compatible:diagnostics['history_gate']='PASS: DGBAS and FSC overlap checked'
+    else:diagnostics['history_gate']='FSC only; DGBAS unavailable'
     pe,idx=maps['pe'],maps['index'];months=sorted(set(pe)&set(idx));points=[]
+    paired_ord={ordinal(m) for m in months}
     # Historical percentiles use preceding 120 calendar months, excluding the plotted month.
     # Revised-data context only: dates and historical revisions cannot establish genuine as-of vintages.
     for m in months:
         prior=[r['value'] for t,r in pe.items() if ordinal(m)-WINDOW<=ordinal(t)<ordinal(m)]
-        recent=all(any(ordinal(t)==ordinal(m)-i for t in pe) for i in range(1,13))
+        recent=all(ordinal(m)-i in paired_ord for i in range(1,13))
+        paired_count=sum(ordinal(m)-WINDOW<=t<ordinal(m) for t in paired_ord)
         p=pe[m]['value'];price=idx[m]['value'];earn=price/p
-        n=len(prior);qs=[quantile(prior,x) for x in (.1,.3,.5,.7,.9)] if n>=MIN and recent else None
+        n=len(prior);qs=[quantile(prior,x) for x in (.1,.3,.5,.7,.9)] if n>=MIN and paired_count>=MIN and recent else None
         rank=100*(sum(x<p for x in prior)+.5*sum(x==p for x in prior))/n if qs else None
-        points.append({'month':m,'index':price,'pe':p,'implied_earnings':earn,'prior_count':n,'rank':rank,'band_pe':qs,'bands':[earn*x for x in qs] if qs else None,'announced':max(pe[m]['announced'],idx[m]['announced'])})
+        points.append({'month':m,'index':price,'pe':p,'implied_earnings':earn,'prior_count':n,'prior_paired_count':paired_count,'rank':rank,'band_pe':qs,'bands':[earn*x for x in qs] if qs else None,'announced':max(pe[m]['announced'],idx[m]['announced']) if pe[m]['announced'] and idx[m]['announced'] else None,'available_on':max(pe[m]['available_on'],idx[m]['available_on']),'providers':{'pe':pe[m]['provider'],'index':idx[m]['provider']}})
     latest=points[-1] if points else None
     if not latest:reasons.append('無同月本益比與加權指數')
     elif (today-end(latest['month'])).days>MAX_AGE:reasons.append('最近配對月份逾期（超過75天）')
-    if latest and latest['rank'] is None:reasons.append('過去120個月有效本益比不足108筆，或最近12個月不連續')
+    if latest and latest['rank'] is None:reasons.append('過去120個月有效同月配對不足108筆，或最近12個月不連續')
     if latest and any(max(d,default='')!=latest['month'] for d in maps.values()):reasons.append('最新本益比與指數月份不一致')
-    if latest and (today-dt.date.fromisoformat(latest['announced'])).days<0:reasons.append('公告日期異常')
-    return {'status':'VALID' if not reasons else 'UNKNOWN','reasons':reasons,'latest':latest,'valuation':bucket(latest['rank']) if not reasons else 'UNKNOWN','points':points,'window_months':WINDOW,'min_prior':MIN,'scope':'月資料；上市市場本益比代理加權指數估值，不是官方指數EPS；歷史修訂資料、非真正逐日即時或前瞻回測。','sources':SOURCES}
+    if latest:
+        for k in SOURCES:
+            family=latest['providers'][k];obj=(doc['sources'] if family=='FSC' else doc['history'])[k]
+            if obj.get('state') not in ('live','recent_cache'):reasons.append(k+'：最新資料來源未成功更新')
+    if any(c['mismatches'] for c in cross.values()):reasons.append('官方來源重疊數值不一致，暫停估值調整')
+    if not compatible and any(g[k] for k in SOURCES) and (not latest or latest['rank'] is None or (today-end(latest['month'])).days>MAX_AGE):reasons.append('主計總處歷史資料與證期局重疊月份不足或數值不一致，禁止混接')
+    return {'status':'VALID' if not reasons else 'UNKNOWN','reasons':reasons,'latest':latest,'valuation':bucket(latest['rank']) if not reasons else 'UNKNOWN','points':points,'window_months':WINDOW,'min_prior':MIN,'scope':'月資料；上市市場本益比代理加權指數估值，不是官方指數EPS；歷史修訂資料、非真正逐日即時或前瞻回測。','sources':SOURCES,'history_sources':DGBAS,'diagnostics':diagnostics,'crosscheck':cross}
