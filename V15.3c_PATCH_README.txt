@@ -1,0 +1,44 @@
+Macro Research V15.3c | Economic Model Refinement & Evidence Validation
+基礎版本：V15.3b（原專案 ZIP + V15.3b Patch 已合併後開發）
+只覆蓋本 ZIP 檔案；不要刪除 economic_optimization.js 或其他 V15.3b 檔案。
+
+1. 新版內容
+- K2 正式模型與 V15.3b 研究引擎保留，V15.3c 為平行候選。
+- 方向（正/負/平衡/資料不足）與階段（擴張/放緩/收縮/復甦/轉折）分離，另記錄一致性與資料領域覆蓋。方向二元代理的準確率不是四階段的準確率。
+- 不同 horizon 採預先指定領域，非已校準最佳模型。US 3m: labor/demand/investment; 6m: finance/investment/demand. TW 1m: leading/production; 3m: leading/trade/production; 6m: leading/trade. TW 失業率仍保留於舊模型/衝擊/證據 QA。V2 風險分數不是機率。TD01 仍保留獨立基準。
+- RRSFS 候選使用明示 MoM（非以 MoM 假裝 YoY），遇缺月仍拒用；保留 context diagnostics 查缺漏，沒有補造歷史資料。TW_COIN momentum 輸出實際前後兩段三月變動及三個端點。
+- Evidence QA 驗證候選算式、比較端點（TW_COIN）及信號 predicate；不是獨立來源數值認證，也不是經濟學理論驗證。
+- 歷史 replay 使用估計 lag，latest 歷史研究與 live_research 分開；後者只接收 QA current_data_eligible 的有效資料，再由 context 檢查時效及期間。
+- 轉折驗證：新收縮起點之前的警示、未知、censored、錯誤警示期間與連續長度，以及退出收縮的方向訊號；US 只用 GDP 負成長代理，非 NBER。台灣歷史標籤仍只到 2023-04。既有歷史樣本全部是探索，不是獨立測試。
+- Momentum 與 Shock 的算式 QA 已加入，但獨立事件/動能標籤未取得，實證仍 NOT_TESTED。
+- Model Promotion Gate 持續 BLOCKED；不會自動改 K2。新增要求涵蓋基準、樣本量、轉折、證據、獨立驗證及人工審查。
+
+2. 部署
+解壓到 Repository 根目錄，覆蓋同名檔案；包含隱藏 .github/workflows/publish.yml。
+Commit / Push main，或 Actions 手動執行 Macro Research - update and deploy。
+不需要更改 API key / FRED / TWSE 授權設定。根目錄 publish.yml 不執行，未更動。
+
+3. 長期封存（建議啟用，但由 Repository 擁有者決定）
+Settings -> Secrets and variables -> Actions -> Variables -> New repository variable
+Name: MACRO_LONG_TERM_ARCHIVE
+Value: true
+此為一般 Variable，不是 Secret。Workflow build 使用 contents: write，若組織策略/分支保護禁止 push，將顯示 FAILED；請勿為此關閉安全規則。預設不建立分支、不 push 長期資料。30天 artifact 仍保留。
+啟用後建立 macro-vintage-archive 分支，保存 runs/<run>-<attempt>.json 及以 SHA256 定址的 gzip JSON blobs。只保存原本允許公開發布的 _site/data JSON，不含 raw cache、Secrets 或金鑰。若 Repository 公開，此分支也公開；請先確認資料授權允許長期保存與再發布。每日每4小時的資料可能累積容量（即使同值但 metadata 不同，雜湊仍不同），應監測 Git 容量，必要時改為外部專用儲存。沒有自動刪除封存。
+archive_receipt.status: NOT_ENABLED / FAILED / VERIFIED_REMOTE_COMMIT。只有實際 push 且遠端 commit hash 確認相同才標記成功。此收據在封存後寫入健康/QA/模型報告，故封存的 pre-receipt JSON 與網站的這三份報告可能字節不同；資料 payload hashes 不變。
+本地未實際操作你的 GitHub；需部署確認收據與分支。point_in_time_ready 一律 false，不能把封存成功當驗證成功。
+
+4. 驗收資料
+health.json、qa.json、model_validation.json（schema_version=4）、prediction_ledger.json
+四份 patch=15.3c、generated 一致。檢查 QA refinement_evidence:US / TW、live_research、optimization.refinement、archive_receipt。
+注意原本 optimization.horizons 是 V15.3b；新版在 optimization.refinement.horizons。
+
+5. 前瞻評估（目前人工提供經核對的結果，不會自動上線）
+從封存分支 checkout 至獨立目錄，提供 outcomes.json 陣列。每筆 region、target_period、y (0/1)、published_at (帶時區 ISO)、source (HTTPS)。US 為目標季度實質 GDP 季增負值代理，TW 為 NDC 目標月官方收縮標籤；標籤必須在目標期之後發布，不能先填猜測值。
+python verify_prediction_ledger.py --archive /path/to/archive --outcomes outcomes.json --asof 2027-07-01T00:00:00Z --output outcome_review.json
+每個模型版本、國家、horizon、起始月/季取最早保存的預測（包含 abstention）；不挑最佳的一筆，不把同一月/季多次預測當獨立樣本。US live 的 horizon 指起始季度後的目標季度，並非每次發出時剛好相隔3/6個月；與歷史季末樣本需區分。驗證器需人工核對來源與封存 provenance，輸出 REVIEW_REQUIRED/BLOCKED，尚未自動成熟標籤擷取或完全獨立驗證。
+
+6. 本地測試
+for f in test_*.js; do node "$f"; done
+python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive
+python test_static_browser.py  # playwright + chromium
+測試為 synthetic/模擬，非實際官方資料績效。ICSA 403、NBER 官方標籤授權、獨立 Momentum/Shock labels、歷史 as-of 資料仍待處理。

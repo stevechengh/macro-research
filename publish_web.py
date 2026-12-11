@@ -7,6 +7,7 @@ import official_market as om
 import source_diagnostics as sd
 import qa_engine as qa
 import model_validation as mv
+import prediction_archive as pa
 ROOT=pathlib.Path(__file__).resolve().parent
 CONFIG=json.loads((ROOT/'web_config.json').read_text())
 def declared_ids(html):
@@ -188,7 +189,7 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.3b','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':os.getenv('MACRO_LONG_TERM_ARCHIVE','').lower()=='true','patch':'15.3c','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
     health['collection_summary']={'configured':len(status)-health['reason_counts'].get('not_approved',0),'disabled':health['reason_counts'].get('not_approved',0),'failed_configured':counts['failed']-health['reason_counts'].get('not_approved',0)}
     health['us_series_audit']={path[3:-5]:r['series_audit'] for path,r in status.items() if path.startswith('us/')}
     health['source_diagnostics']={path:r['source_diagnostics'] for path,r in status.items() if 'source_diagnostics' in r}
@@ -205,6 +206,7 @@ def build(out, collect=True):
     report=qa.build_report(out,health)
     model=mv.build(out,health,report)
     save(out/'data'/'model_validation.json',model)
+    save(out/'data'/'prediction_ledger.json',pa.ledger(model))
     health['model_validation_summary']=mv.summary(model)
     # Actual retrospective results are separate from point-in-time certification.
     for region in ('US','TW'):
@@ -215,6 +217,11 @@ def build(out, collect=True):
         report['checks'].append(qa.check('candidate:'+region,'QA-03','FAIL' if model['status']=='ERROR' else candidate.get('status','BLOCKED'),'retrospective binary candidate','Research-only; thresholds selected on earlier samples; no deployment',sample_count=cm.get('n',0),coverage=cm.get('coverage'),balanced_accuracy_penalized=cm.get('balanced_accuracy_penalized'),engineering_targets=item.get('engineering_targets',{})))
         opt=item.get('optimization',{})
         report['checks'].append(qa.check('optimization:'+region,'QA-03','FAIL' if model['status']=='ERROR' else opt.get('status','BLOCKED'),'frozen multi-engine research','Exploratory revised-data only; independent promotion gate BLOCKED',promotion_gate=opt.get('promotion_gate',{'status':'BLOCKED','eligible':False})))
+        refinement=opt.get('refinement',{});live=item.get('live_research',{})
+        checks=[refinement.get('evidence_qa',{}),live.get('evidence_qa',{})]
+        errors=[e for c in checks for e in c.get('errors',[])]
+        checked=sum(c.get('checked',0) for c in checks)
+        report['checks'].append(qa.check('refinement_evidence:'+region,'QA-03','FAIL' if errors else 'PASS' if checked else 'BLOCKED','candidate evidence arithmetic and predicates','Not independent economic validity',checked=checked,errors=errors))
     report['counts']={s:sum(c['status']==s for c in report['checks']) for s in qa.STATES}
     report['groups']={g:{s:sum(c['group']==g and c['status']==s for c in report['checks']) for s in qa.STATES} for g in report['groups']}
     report['overall']='FAIL' if report['counts']['FAIL'] else 'INCOMPLETE' if any(report['counts'][s] for s in ('WARN','NOT_TESTED','BLOCKED')) else 'PASS'

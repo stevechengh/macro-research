@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: macro-pages
   cancel-in-progress: false
@@ -29,13 +29,50 @@ jobs:
       - name: Test engines (synthetic)
         run: |
           for f in test_*.js; do node "$f"; done
-          python -m unittest test_reliability test_market_data test_vintage test_web
+          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive
       - name: Collect approved sources and build static site
         env:
+          MACRO_LONG_TERM_ARCHIVE: ${{ vars.MACRO_LONG_TERM_ARCHIVE }}
           BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
           FRED_APPROVED_SERIES: ${{ vars.FRED_APPROVED_SERIES }}
           TWSE_APPROVED_SYMBOLS: ${{ vars.TWSE_APPROVED_SYMBOLS }}
         run: python publish_web.py
+      - name: Persist verified vintage archive (optional)
+        env:
+          MACRO_LONG_TERM_ARCHIVE: ${{ vars.MACRO_LONG_TERM_ARCHIVE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          RUN_KEY="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if [[ "${MACRO_LONG_TERM_ARCHIVE,,}" != true ]]; then
+            python prediction_archive.py receipt --run "$RUN_KEY" --status NOT_ENABLED
+            exit 0
+          fi
+          archive="$RUNNER_TEMP/macro-vintage"
+          branch=macro-vintage-archive
+          persist() (
+            set -euo pipefail
+            # A failed remote lookup is not permission to overwrite a branch.
+            refs=$(git ls-remote --heads origin "refs/heads/$branch") || exit 1
+            if [[ -n "$refs" ]]; then
+              git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch" || exit 1
+              git worktree add --detach "$archive" "refs/remotes/origin/$branch" || exit 1
+            else
+              git worktree add --detach "$archive" HEAD || exit 1
+              git -C "$archive" switch --orphan "$branch" || exit 1
+            fi
+            python prediction_archive.py stage --archive "$archive" --run "$RUN_KEY" || exit 1
+            git -C "$archive" add blobs runs || exit 1
+            git -C "$archive" -c user.name=macro-archive -c user.email=macro-archive@users.noreply.github.com commit -m "Archive $RUN_KEY" || exit 1
+            git -C "$archive" push origin "HEAD:refs/heads/$branch" || exit 1
+            commit=$(git -C "$archive" rev-parse HEAD) || exit 1
+            remote=$(git ls-remote --heads origin "refs/heads/$branch" | cut -f1) || exit 1
+            [[ "$commit" == "$remote" ]] || exit 1
+            python prediction_archive.py receipt --run "$RUN_KEY" --status VERIFIED_REMOTE_COMMIT --commit "$commit" || exit 1
+          )
+          if ! persist; then
+            python prediction_archive.py receipt --run "$RUN_KEY" --status FAILED
+          fi
       - name: Archive published data snapshot (30 days)
         continue-on-error: true
         uses: actions/upload-artifact@v4
