@@ -1,0 +1,32 @@
+Macro Research V16.1d Patch
+===========================
+
+Theme:
+- Spatial Investment Command Center
+- Futuristic dark glassmorphism UI inspired by 3D financial analytics dashboards
+- Unified research workspace with embedded module switching
+
+Updated files:
+- decision_dashboard.py
+- V16.1d_PATCH_README.txt
+
+What changed:
+1. Homepage redesigned into a command-center layout:
+   - left sidebar navigation
+   - high-impact hero, KPI cards, orbital module panel
+   - improved valuation area and action-oriented sections
+2. Web interface integration improved:
+   - homepage now includes a unified workspace panel
+   - users can switch between US Research, TW Research, Full Report, and Release Acceptance inside an embedded iframe area
+   - reduced need to jump between disconnected links
+3. Existing economic logic remains unchanged:
+   - investment decision rules, valuation engine, and published research links remain intact
+4. No new Python dependencies.
+
+How to use:
+- Replace the files in your repository with this patch.
+- Re-run your normal publish / deployment flow so the new homepage is generated.
+
+Notes:
+- This patch mainly changes the generated homepage UI and navigation experience.
+- Research content pages are preserved and surfaced through the unified workspace.
