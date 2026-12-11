@@ -1,0 +1,45 @@
+Macro Research V15.3b — Economic Model Optimization
+基礎版本：V15.3a（本 Patch 依使用者提供的 macro-research-main.zip 製作）。
+
+部署方式
+1. 下載 ZIP，解壓縮到原 Git repository 根目錄（保留 .github/workflows 階層）。
+2. 覆蓋既有檔案，新增 economic_optimization.js、test_economic_optimization.js。
+3. 確認 .github/workflows/publish.yml 已更新，注意不是根目錄的 publish.yml。
+4. 本說明 V15.3b_PATCH_README.txt 不需要上傳。
+5. 將 11 個程式/設定檔一次 commit/push main，或使用 GitHub 網站逐檔上傳後執行 Actions → Macro Research - update and deploy。
+Commit message: V15.3b - Frozen economic research engines and multi-horizon validation
+不需新增 API Key、不需改 GitHub Secrets/Variables、不改資料來源與正式 K2 設定。
+
+變更檔案（11 個）
+.github/workflows/publish.yml, economic_optimization.js, index.html, model_validation.js,
+model_validation.py, publish_web.py, sw.js, test_economic_optimization.js,
+test_model_validation.js, test_static_browser.py, test_web.py
+
+功能與設計
+- Regime：正負活動訊號跨領域等權彙整，依活動廣度與動能區分擴張、放緩、收縮、復甦或混合/不足；不是經官方標籤驗證的四階段模型。
+- Momentum：變化方向（台灣同時指標採近3月變化相對前3月變化）；不同頻率使用既有 HistoricalEngine 比較窗，不能視為完全同期間。
+- Risk：殖利率曲線、就業、需求、投資等 US 訊號與 TW 領先、出口、生產、就業訊號；至少2領域且至少60%設定領域可用。>=0.6 高、<=0.4 低，其餘混合而不分類。分數是弱勢訊號廣度，不是機率。
+- Shock：固定極端變動門檻，單一/多領域壓力警示；不是因果識別或已驗證的事件預測。
+- 門檻為 V15.3a 結果檢視後的工程假設，無資料調參；固定政策 ID V15.3b-frozen-01，freeze_date 2026-12-11，JSON 記錄新引擎 SHA-256。
+- TD01 單獨與同一研究期間基準比較，另比較未來1/3/6月目標；仍有國發會指標/標籤重疊問題。
+- TW 1/3/6個月後指定月份是否為收縮；US 下一季/下兩季 GDP QoQ<0（不是 NBER，月度GDP標籤不足，不做1個月美國風險驗證）。不是區間內任一時點收縮。每個 horizon 目前使用同一固定風險分數，未做分別校準。基準同樣預測對應目標。未成熟標籤排除，未知預測留在分母。
+- 逐領域與逐指標移除（ablation），相同期間比較平衡準確率、召回率、覆蓋率等；移除後可用領域門檻會依剩餘領域數重新計算，不能當作因果貢獻。
+- 已檢視的歷史資料都標為 EXPLORATORY；freeze date 後的修訂資料仍不算獨立驗證。真實 as-of 預測、目標正式發布紀錄不足，promotion_gate 一律 BLOCKED，正式 K2 不變。
+- QA 增加 optimization:US/TW，既有報告欄位保留，model_validation.json schema_version=3；health summary 與網頁 QA 區顯示新引擎摘要。
+- latest 表示最近完整月份、使用修訂資料與假設發布延遲的歷史研究結果，不代表即時 QA 通過。候選引擎可在舊 K2 核心缺漏時獨立評估，只在可用領域足夠時給結果。
+- GitHub 實際 workflow 加入 30 天快照 artifact（非永久儲存）。archive_configured 仍為 false，直到另有實際封存證據；30天不足以完整支援3/6月前瞻驗證，須另外安排長期封存/驗證機制。
+
+本地驗證（合成/模擬資料）
+- 10 個 JavaScript test scripts PASS
+- 81 個 Python unittest PASS
+- 模擬靜態瀏覽器 US/TW、QA 新摘要、手機介面、離線保護 PASS
+- 真實歷史經濟績效未在本機重算，附件不含當次發布的資料快照、也未執行正式 GitHub Actions。實際網路/Service Worker/封存上傳尚未驗收。
+
+發布後請重新取得這三份 JSON（版本時間及 SHA 須一致）
+https://stevechengh.github.io/macro-research/data/health.json?v=153b_01
+https://stevechengh.github.io/macro-research/data/qa.json?v=153b_01
+https://stevechengh.github.io/macro-research/data/model_validation.json?v=153b_01
+確認 patch=15.3b、model_validation schema=3，資料取得率與既有 QA 仍需驗收。
+檢查 US/TW optimization.latest、regime_validation、td01_benchmark、horizons、ablation、prospective、promotion_gate。
+確認 Actions 的 Archive published data snapshot 步驟真的成功，並有 macro-snapshot artifact。
+目前未解：ICSA官方403/時效、US官方衰退標籤、TW官方循環認定至2023-04、Point-in-Time歷史不足、動能與衝擊的獨立標籤、長期快照保存、正式模型績效達標。不得宣稱新模型已超越基準。

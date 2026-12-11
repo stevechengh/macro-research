@@ -13,3 +13,6 @@ assert.equal(M.evidence('US',{get:()=>null}).score,null);assert.equal(r.US.diagn
 assert.equal(r.US.baseline.coverage,1); // synthetic complete quarterly data, no start-date false stale
 assert.equal(r.TW.walk_forward.aggregate.model.n,r.TW.candidate_model.aggregate.model.n);
 console.log('PASS candidate training isolation, blocked-fold accounting, unknown diagnostics and quarterly coverage');
+
+assert.equal(r.TW.optimization.latest.date,'2026-11-30');assert.equal(r.US.optimization.promotion_gate.eligible,false);assert.ok(r.TW.optimization.horizons['6m'].exploratory.metrics.n>0);assert.ok(r.US.optimization.horizons['3m'].rows.every(x=>x.target_available<='2026-12-11'));
+let partial={...raw};delete partial.ICSA;delete partial.TW_SCORE;let pr=M.evaluate({rows:partial,today:'2026-12-11'},fs.readFileSync(__dirname+'/index.html','utf8'));assert.equal(pr.US.status,'BLOCKED');assert.ok(pr.US.optimization);assert.equal(pr.TW.status,'BLOCKED');assert.ok(pr.TW.optimization);console.log('PASS research engines independent of legacy core gate, latest research date and target availability');

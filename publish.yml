@@ -30,8 +30,6 @@ jobs:
         run: |
           for f in test_*.js; do node "$f"; done
           python -m unittest test_reliability test_market_data test_vintage test_web
-      - name: Check optional PDF parser
-        run: command -v pdftotext || echo "PDF parser unavailable; claims fallback may remain stale"
       - name: Collect approved sources and build static site
         env:
           BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
