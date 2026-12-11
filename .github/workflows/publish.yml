@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: macro-pages
   cancel-in-progress: false
@@ -29,13 +29,77 @@ jobs:
       - name: Test engines (synthetic)
         run: |
           for f in test_*.js; do node "$f"; done
-          python -m unittest test_reliability test_market_data test_vintage test_web
+          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation test_release_acceptance
       - name: Collect approved sources and build static site
         env:
+          MACRO_LONG_TERM_ARCHIVE: ${{ vars.MACRO_LONG_TERM_ARCHIVE }}
           BEA_API_KEY: ${{ secrets.BEA_API_KEY }}
           FRED_APPROVED_SERIES: ${{ vars.FRED_APPROVED_SERIES }}
           TWSE_APPROVED_SYMBOLS: ${{ vars.TWSE_APPROVED_SYMBOLS }}
         run: python publish_web.py
+      - name: Persist verified vintage archive (optional)
+        env:
+          MACRO_LONG_TERM_ARCHIVE: ${{ vars.MACRO_LONG_TERM_ARCHIVE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          RUN_KEY="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if [[ "${MACRO_LONG_TERM_ARCHIVE,,}" != true ]]; then
+            python prediction_archive.py receipt --run "$RUN_KEY" --status NOT_ENABLED
+            exit 0
+          fi
+          archive="$RUNNER_TEMP/macro-vintage"
+          branch=macro-vintage-archive
+          persist() (
+            set -euo pipefail
+            # A failed remote lookup is not permission to overwrite a branch.
+            refs=$(git ls-remote --heads origin "refs/heads/$branch") || exit 1
+            if [[ -n "$refs" ]]; then
+              git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch" || exit 1
+              git worktree add --detach "$archive" "refs/remotes/origin/$branch" || exit 1
+            else
+              git worktree add --detach "$archive" HEAD || exit 1
+              git -C "$archive" switch --orphan "$branch" || exit 1
+            fi
+            python prediction_archive.py stage --archive "$archive" --run "$RUN_KEY" || exit 1
+            git -C "$archive" add blobs runs || exit 1
+            git -C "$archive" -c user.name=macro-archive -c user.email=macro-archive@users.noreply.github.com commit -m "Archive $RUN_KEY" || exit 1
+            git -C "$archive" push origin "HEAD:refs/heads/$branch" || exit 1
+            commit=$(git -C "$archive" rev-parse HEAD) || exit 1
+            remote=$(git ls-remote --heads origin "refs/heads/$branch" | cut -f1) || exit 1
+            [[ "$commit" == "$remote" ]] || exit 1
+            # Fetch the remote commit and verify its actual stored content, not just local staging.
+            git fetch origin "refs/heads/$branch" || exit 1
+            [[ "$(git rev-parse FETCH_HEAD)" == "$commit" ]] || exit 1
+            remote_tree="$RUNNER_TEMP/macro-vintage-verify"
+            git worktree add --detach "$remote_tree" "$commit" || exit 1
+            python archive_integrity.py --archive "$remote_tree" --run "$RUN_KEY" > "$RUNNER_TEMP/macro-integrity.json" || exit 1
+            python prediction_archive.py receipt --run "$RUN_KEY" --status VERIFIED_REMOTE_COMMIT --commit "$commit" --integrity-file "$RUNNER_TEMP/macro-integrity.json" || exit 1
+          )
+          if ! persist; then
+            python prediction_archive.py receipt --run "$RUN_KEY" --status FAILED
+          fi
+      - name: Finalize release acceptance and verify package
+        run: |
+          python release_acceptance.py --site _site
+          python verification_bundle.py build --site _site
+          python verification_bundle.py verify _site/verification_bundle.zip
+          python -c "import json; r=json.load(open('_site/data/release_acceptance.json')); assert r['workflow_finalized'], 'RC workflow did not finalize'"
+
+      - name: Archive published data snapshot (30 days)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: macro-snapshot-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            _site/data
+            _site/release_acceptance.html
+            _site/research_report.html
+            _site/research_report.md
+            _site/research_evidence.csv
+            _site/verification_bundle.zip
+          retention-days: 30
+          if-no-files-found: error
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
