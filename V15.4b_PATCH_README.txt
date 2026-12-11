@@ -1,0 +1,54 @@
+Macro Research V15.4b — Evidence-based Economic Interpretation & Report Verification
+累積更新包（包含 V15.4a、V15.4b 及原訂 V15.4c 的工程功能）
+適用版本：V15.3d 或 V15.4a。無需先部署 V15.4a。
+
+1. 更新方式
+   解壓縮到 Repository 根目錄，包含隱藏目錄 .github；覆蓋同名檔案，保留未列出的檔案。
+   Commit: V15.4b - Integrated economic interpretation, scenarios and report verification
+   Push main / Run workflow。無需新增套件、LLM、API Key 或額外 repository variable。
+   若先前已設定 MACRO_LONG_TERM_ARCHIVE=true，原設定保留；公開封存須自行確認資料授權。
+
+2. 功能
+   - V15.4a 證據式報告：來源、數值/單位/日期/比較期、正負向與未知、模型歷史績效和限制。
+   - V15.4b 經濟解釋：美台各4組固定條件與可能傳導、反向/補充檢查、替代解釋及下一步驗證。
+     每國3組條件式情境；彼此不互斥，不給情境機率，不產生新預測。
+     3組美台跨國觀察，標示相同觀測期或不同頻率/期間，不比較不同口徑的幅度、不推估因果或時滯。
+     訊號分歧與真正數值矛盾分開（相同指標/口徑/日期本期值不一致視為錯誤）。
+   - 報告驗證及匯出：QA-05.2 / QA-05.3；條件值及引用一致性、HTML/Markdown/CSV 匯出。
+     PDF 以瀏覽器列印另存（請先展開細節），不提供自動 PDF 生成器。
+     報告 QA FAIL 隱藏結論，CSV 只有表頭，保留完整診斷 JSON 供查錯。
+     正式 K2、V15.3b/15.3c 核心模型及模型登錄不修改。
+   - 長期封存：新版同時保存 JSON、HTML、Markdown、CSV 的確切內容及 SHA-256。
+     舊版封存相容；不會重寫舊資料。封存仍須 GitHub 遠端實際驗收。
+   - 完整驗收 ZIP：發布後自動產生 verification_bundle.zip，包括所有已公開發布 JSON、
+     原始發布資料、報告、匯出、雜湊清單、封存 receipt（Workflow 產生後）。不含原始 cache、Secrets。
+     SHA-256 檢查一致性，不是數位簽章；離線驗證無法證明遠端 GitHub 狀態。
+
+3. 部署後只需一次驗收
+   https://stevechengh.github.io/macro-research/research_report.html?v=154b_01
+   https://stevechengh.github.io/macro-research/verification_bundle.zip?v=154b_01
+   下載完整驗收 ZIP 並回傳即可，不必再逐個貼 JSON。
+   預期 patch=15.4b, research_report schema_version=2, model_validation schema_version=5,
+   prediction_ledger schema_version=2, production_model=K2, promotion_gate=BLOCKED。
+   可自行驗證：python verification_bundle.py verify verification_bundle.zip
+   模型及資料充分時報告 QA 可 PASS；未知/資料不足應依狀況保留 WARN/BLOCKED，不能強制 PASS。
+
+4. 歷史報告比較（需先取得已驗證的 archive 分支，且至少兩次 PASS/WARN 報告）
+   python compare_research_reports.py --archive PATH --old 123-1 --new 124-1 --output comparison.json
+   比較兩次已封存的原始報告，不事後重算預測。相同觀測期數值變化可能是修訂；不同目標/模型不得直接比較。
+   此功能為 CLI，尚未新增歷史報告比較 GUI。完整 HTML 雜湊隨入口更新而改變，
+   既有 prediction outcome verifier 仍採保守分組；不自動合併不同發布版本。
+
+5. 本地測試
+   python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation
+   結果：107/107 PASS。11支 test_*.js 通過。Chromium 模擬美台網站/手機/離線及報告驗證通過。
+   V15.3d 真實已發布報告重播：51筆證據，47筆有效，4筆未知，52項條件檢查，29組同口徑比對，0 errors。
+   重播未提供原始發布資料，QA 維持 WARN；完整合成資料端到端重算/封存/匯出/ZIP 驗證通過。
+   故意缺資料及破壞資料測試會產生預期的 BLOCKED/FAIL，非單元測試失敗。
+
+6. 仍待確認
+   未在使用者 GitHub 實際執行本版，無法宣告正式部署或遠端封存通過。
+   ICSA 403、工時/生產力官方來源恢復、NBER 正式衰退標籤、動能/衝擊獨立標籤、
+   因果及情境實證、真正前瞻驗證仍未完成。未更動資料取得政策或啟用未授權來源。
+   美台關聯為條件式解釋，既有 linkage_engine 不變；本版並未重新估計相關性/因果效果。
+   V15.4 原訂的工程開發合併完成，正式 V16 驗收仍須看實際發布資料。

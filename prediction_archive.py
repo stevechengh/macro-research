@@ -39,8 +39,16 @@ def stage(site,archive,run):
     if expected!=qa['payload_sha256']:raise ValueError('manifest mismatch')
     if (data/'prediction_ledger.json').exists() and read(data/'prediction_ledger.json')!=ledger(model):raise ValueError('prediction ledger mismatch')
     files={}
-    for p in sorted(data.rglob('*.json')):
-        k=p.relative_to(data).as_posix();b=p.read_bytes();sha=digest(b)
+    paths={p.relative_to(data).as_posix():p for p in sorted(data.rglob('*.json'))}
+    if model['patch']=='15.4b':
+        from report_exports import ARTIFACTS
+        rqa=read(data/'research_report_qa.json')
+        for name in ARTIFACTS:
+            p=site/name
+            if digest(p.read_bytes())!=rqa.get('artifact_sha256',{}).get(name):raise ValueError('report artifact mismatch: '+name)
+            paths['report_artifacts/'+name]=p
+    for k,p in paths.items():
+        b=p.read_bytes();sha=digest(b)
         if k in expected and expected[k]!=sha:raise ValueError('payload mismatch: '+k)
         files[k]=sha;blob=archive/'blobs'/sha[:2]/(sha+'.json.gz')
         if blob.exists():

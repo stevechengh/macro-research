@@ -1,5 +1,7 @@
-"""V15.4a deterministic research presentation; no fitting, causal or probability claims."""
+"""V15.4b deterministic research presentation; conditional interpretation, no fitting or causal claims."""
 import hashlib, json, math
+import economic_interpretation as ei
+import report_exports as ex
 from pathlib import Path
 from datetime import date, timedelta
 from html import escape
@@ -7,13 +9,13 @@ from html.parser import HTMLParser
 from urllib.parse import urlparse
 from prediction_archive import target
 
-POLICY='V15.4a-evidence-01'
+POLICY='V15.4b-evidence-interpretation-01'
 NAMES={'GDPC1':'實質 GDP','PCECC96':'實質個人消費','GPDIC1':'實質私人投資','PAYEMS':'非農就業','RRSFS':'實質零售銷售','UNRATE':'失業率','ICSA':'初領失業救濟金','DGORDER':'名目耐久財新訂單','PRFIC1':'實質住宅投資','T10Y2Y':'10年－2年殖利率差','TW_COIN':'同時指標','TW_LEAD':'領先指標','TW_IP':'工業生產','TW_EXPORT':'新台幣名目出口','TW_GDP':'實質 GDP','TW_CONS':'實質民間消費','TW_PMI':'製造業 PMI','TW_UNEMP':'失業率','TW_HOURS_DIRECT':'台灣工時','TW_PROD_DIRECT':'台灣勞動生產力'}
 STATE={'EXPANSION':'擴張','SLOWDOWN':'放緩','CONTRACTION':'收縮','RECOVERY':'復甦','TRANSITION':'轉折／混合','IMPROVING':'改善','DETERIORATING':'惡化','MIXED':'混合／不作二元判定','LOW':'低風險訊號','HIGH':'高風險訊號','ELEVATED':'較高風險訊號','INSUFFICIENT_DATA':'資料不足','NO_OBSERVED_ALERT':'已觀測規則未觸發','SINGLE_DOMAIN_ALERT':'單領域警示','MULTI_DOMAIN_STRESS':'多領域警示','CONFIRMED':'規則確認收縮','NOT_CONFIRMED':'規則未確認收縮','UNKNOWN':'未知'}
 GROUP={'regime':'景氣方向與階段','momentum':'景氣動能','shock':'衝擊規則','confirmation':'TD01 收縮確認'}
 RULE={'direction':'目前變動率的正負','change':'本期值減比較期值的正負','acceleration':'本期變動率減比較期變動率的正負','rise_03':'差值 ≥ 0.3 個百分點','rise_02':'差值 ≥ 0.2 個百分點','ratio_115':'本期／比較期 ≥ 1.15','fall':'本期值低於比較期','negative':'本期值 < 0','pmi':'PMI < 50','shock_gdp':'季增率 ≤ -2%','shock_labor':'失業率差值 ≥ 1 個百分點','shock_claims':'本期／比較期 ≥ 1.5','shock_retail':'月增率 ≤ -5%','shock_coin':'本期／比較期 ≤ 0.95','shock_ip':'年增率 ≤ -10%','shock_export':'年增率 ≤ -15%'}
 OLD_RULE={'UNRATE':'rise_03','ICSA':'ratio_115','DGORDER':'fall','RRSFS':'fall','T10Y2Y':'negative','PRFIC1':'negative','TW_LEAD':'fall','TW_PMI':'pmi','TW_EXPORT':'fall','TW_IP':'fall','TW_UNEMP':'rise_02'}
-LIMITS=['正式模型維持 K2；以下皆為研究候選，未獲准替換。','歷史績效使用已檢視的修訂資料，不是獨立即時前瞻驗證。','風險分數是規則訊號彙整，不是收縮機率；LOW 不代表零風險。','四階段、動能及衝擊缺少獨立實證；未觸發不代表沒有衝擊。','資料觀測期、發布及擷取時間不同；本報告只描述所標示的發布快照。','本階段不進行因果推論、情境機率或投資建議。','資料引用檢查不代表獨立驗證官方來源真實性。']
+LIMITS=['正式模型維持 K2；以下皆為研究候選，未獲准替換。','歷史績效使用已檢視的修訂資料，不是獨立即時前瞻驗證。','風險分數是規則訊號彙整，不是收縮機率；LOW 不代表零風險。','四階段、動能及衝擊缺少獨立實證；未觸發不代表沒有衝擊。','資料觀測期、發布及擷取時間不同；本報告只描述所標示的發布快照。','可能傳導與情境僅供條件式研究；不提供已證明因果、情境機率或投資建議。','資料引用檢查不代表獨立驗證官方來源真實性。']
 
 def finite(x): return type(x) in (int,float) and math.isfinite(x)
 def sha(b): return hashlib.sha256(b).hexdigest()
@@ -66,7 +68,9 @@ def build(health,qa,model):
             groups.append(group)
         missing=[{'id':id,'name':NAMES.get(id,id),'source':source_meta(id,health,qa)} for id,v in qa.get('series',{}).items() if id.startswith('TW_')==(region=='TW') and v.get('historical_data_eligible') and not v.get('current_data_eligible')]
         regions[region]={'groups':groups,'historical_only':missing,'limitations':LIMITS+(['美國目標為指定季度實質 GDP 負季增率，並非 NBER 官方衰退。'] if region=='US' else ['台灣 NDC 景氣循環標籤僅確認至 '+str(model.get('label_source',{}).get('TW_last_confirmed','未知'))+'；TD01 指標與認定依據部分重疊。'])}
-    return {'schema_version':1,'policy':POLICY,'patch':health['patch'],'generated':generated,'production_model':con.get('production_model'),'promotion_gate':con.get('promotion_gate'),'archive_configured':health.get('archive_configured',False),'point_in_time_ready':False,'model_hashes':con.get('model_hashes',{}),'input_payload_sha256':model.get('input_payload_sha256',{}),'regions':regions}
+    report={'schema_version':2,'policy':POLICY,'patch':health['patch'],'generated':generated,'production_model':con.get('production_model'),'promotion_gate':con.get('promotion_gate'),'archive_configured':health.get('archive_configured',False),'point_in_time_ready':False,'model_hashes':con.get('model_hashes',{}),'input_payload_sha256':model.get('input_payload_sha256',{}),'regions':regions}
+    report['interpretation']=ei.build(report)
+    return report
 
 def fmt(v,unit=''):
     return '—' if v is None else (f'{v:,.0f}' if unit=='人' else f'{v:,.4f}')+(' '+unit if unit else '')
@@ -83,8 +87,9 @@ def evidence_text(e):
 def safe_url(s):return isinstance(s,str) and urlparse(s).scheme=='https' and bool(urlparse(s).netloc)
 def render(report, status):
     e=lambda x:escape(str(x),quote=True)
-    out=['<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Macro Research｜證據式研究報告</title><style>body{font:16px/1.65 system-ui,sans-serif;background:#f5f7fa;color:#172536;margin:0}main{max-width:1000px;margin:auto;padding:24px}section,article{background:white;border:1px solid #dbe2ea;border-radius:10px;padding:20px;margin:14px 0}h1,h2,h3{line-height:1.3}h1{font-size:30px}h2{font-size:23px}h3{font-size:18px}small,.muted{color:#526174}a{color:#205a9e}li{margin:8px 0;overflow-wrap:anywhere}details{margin:10px 0}summary{cursor:pointer;font-weight:600}.pill{display:inline-block;border:1px solid #ccd6df;padding:2px 8px;border-radius:6px;font-size:13px}.adverse{color:#9f3030}.positive{color:#176248}nav a{margin-right:18px}code{overflow-wrap:anywhere}@media(max-width:600px){main{padding:12px}section,article{padding:12px}}@media print{body{background:white}article{break-inside:avoid}}</style></head><body><main>', '<nav><a href="index.html">返回總覽</a><a href="#US">美國</a><a href="#TW">台灣</a><a href="data/research_report.json">完整證據 JSON</a><a href="data/research_report_qa.json">報告 QA</a></nav>', '<h1>證據式總體經濟研究報告</h1>', '<p>發布快照：'+e(report['generated'])+'｜'+e(report['patch'])+'｜報告 QA：'+e(status)+'。此頁為固定發布快照，不代表瀏覽時最新資料。</p>']
+    out=['<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Macro Research｜證據式研究報告</title><style>body{font:16px/1.65 system-ui,sans-serif;background:#f5f7fa;color:#172536;margin:0}main{max-width:1000px;margin:auto;padding:24px}section,article{background:white;border:1px solid #dbe2ea;border-radius:10px;padding:20px;margin:14px 0}h1,h2,h3{line-height:1.3}h1{font-size:30px}h2{font-size:23px}h3{font-size:18px}small,.muted{color:#526174}a{color:#205a9e}li{margin:8px 0;overflow-wrap:anywhere}details{margin:10px 0}summary{cursor:pointer;font-weight:600}.pill{display:inline-block;border:1px solid #ccd6df;padding:2px 8px;border-radius:6px;font-size:13px}.adverse{color:#9f3030}.positive{color:#176248}nav a{margin-right:18px}code{overflow-wrap:anywhere}@media(max-width:600px){main{padding:12px}section,article{padding:12px}}@media print{body{background:white}article{break-inside:avoid}}</style></head><body><main>', '<nav><a href="index.html">返回總覽</a><a href="#US">美國</a><a href="#TW">台灣</a><a href="data/research_report.json">完整證據 JSON</a><a href="data/research_report_qa.json">報告 QA</a><a href="verification_bundle.zip" download>完整驗收 ZIP</a><a href="#linkage">美台關聯</a></nav>', '<h1>證據式總體經濟研究報告</h1>', '<p>發布快照：'+e(report['generated'])+'｜'+e(report['patch'])+'｜報告 QA：'+e(status)+'。此頁為固定發布快照，不代表瀏覽時最新資料。</p>']
     if status=='FAIL':return ''.join(out+['<p>證據驗證失敗，研究結論已隱藏。</p></main></body></html>'])
+    out.append('<p><a href="research_report.md" download>匯出 Markdown</a>｜<a href="research_evidence.csv" download>匯出證據 CSV</a>｜使用瀏覽器列印可另存 PDF（請先展開所有細節）。</p>')
     for region,r in report['regions'].items():
         out.append('<section id="'+region+'"><h2>'+('美國' if region=='US' else '台灣')+'｜研究摘要</h2>')
         for g in r['groups']:
@@ -104,7 +109,7 @@ def render(report, status):
                 out.append('<h4>'+label+'</h4><ul>')
                 for item in g['items']:
                     if item['key'] not in g[k]:continue
-                    s=item['source'];out.append('<li><span data-evidence="'+e(item['key'])+'">'+e(evidence_text(item))+'</span><br><small>'+e(s['source'] or '來源尚未確認')+'｜擷取 '+e(s['fetched'] or '未知')+'｜QA '+e(s['quality_status'] or '未知')+'｜'+e(s['collection_state'] or '未知'))
+                    s=item['source'];out.append('<li><span id="ev-'+e(item['key'])+'" data-evidence="'+e(item['key'])+'">'+e(evidence_text(item))+'</span><br><small>'+e(s['source'] or '來源尚未確認')+'｜擷取 '+e(s['fetched'] or '未知')+'｜QA '+e(s['quality_status'] or '未知')+'｜'+e(s['collection_state'] or '未知'))
                     if item['classification']=='UNKNOWN':out.append('｜'+e('來源未通過即時 QA' if not s['current_eligible'] else '來源合格，但此模型規則無有效比較值'))
                     if s['reason_code']:out.append('｜原因碼 '+e(s['reason_code']))
                     if safe_url(s['url']):out.append('｜<a href="'+e(s['url'])+'">官方來源</a>')
@@ -117,13 +122,15 @@ def render(report, status):
                 for src in g.get('confirmation_sources',[]):
                     if src['path']:out.append('<p><a href="data/'+e(src['path'])+'">TD01 發布資料來源</a>｜'+e(src['source'])+'</p>')
             if 'performance' in g:
-                p=g['performance'];a=p['selected'];b=p['baseline']; t=g['onset_research'];out.append('<details><summary>歷史績效與預警代價（非前瞻驗證）</summary><p>配對樣本 '+e(a['n'])+'；正樣本 '+e(a['positives'])+'；覆蓋率 '+pct(a['coverage'])+'；收縮辨識率 '+pct(a['recall'])+'；Precision '+pct(a['precision'])+'；含未知懲罰平衡準確率 '+pct(a['balanced_accuracy_penalized'])+'（基準 '+pct(b['balanced_accuracy_penalized'])+'）；錯誤警示 '+e(a['fp'])+'。版本退步比較：'+e(p['regression'])+'。</p><p>另項 V15.3c 轉折研究：事件 '+e(t['detected_events'])+' / '+e(t['eligible_events'])+'；逐期 Precision '+pct(t['precision'])+'；錯誤警示 '+e(t['fp'])+'；最長連續錯誤警示 '+e(t['longest_false_alert_run'])+' 期。並非上述指定期收縮預測的績效。</p></details>')
+                p=g['performance'];a=p['selected'];b=p['baseline']; t=g['onset_research'];out.append('<details open><summary>歷史績效與預警代價（非前瞻驗證）</summary><p>配對樣本 '+e(a['n'])+'；正樣本 '+e(a['positives'])+'；覆蓋率 '+pct(a['coverage'])+'；收縮辨識率 '+pct(a['recall'])+'；Precision '+pct(a['precision'])+'；含未知懲罰平衡準確率 '+pct(a['balanced_accuracy_penalized'])+'（基準 '+pct(b['balanced_accuracy_penalized'])+'）；錯誤警示 '+e(a['fp'])+'。版本退步比較：'+e(p['regression'])+'。</p><p>另項 V15.3c 轉折研究：事件 '+e(t['detected_events'])+' / '+e(t['eligible_events'])+'；逐期 Precision '+pct(t['precision'])+'；錯誤警示 '+e(t['fp'])+'；最長連續錯誤警示 '+e(t['longest_false_alert_run'])+' 期。並非上述指定期收縮預測的績效。</p></details>')
             out.append('</article>')
         if not r['groups']:out.append('<p>沒有可用的研究模型輸出，不能判斷景氣。</p>')
+        out.append(ei.render(report,region))
         out.append('<h3>資料與研究限制</h3><ul>')
         for x in r['historical_only']:out.append('<li>'+e(x['id'])+'：歷史資料可用，即時排除；'+e(x['source']['quality_status'])+' / '+e(x['source']['collection_state'])+'</li>')
         for x in r['limitations']:out.append('<li>'+e(x)+'</li>')
         out.append('</ul></section>')
+    out.append(ei.render(report))
     out.append('<p class="muted">正式模型：K2｜模型升級：BLOCKED｜長期封存狀態請另查 <a href="data/archive_receipt.json">archive receipt</a>。</p></main></body></html>')
     return ''.join(out)
 
@@ -218,13 +225,19 @@ def audit(report,health,qa,model,data_dir=None,html=None):
         if html!=render(report,readiness(report,data_dir)):
             # Exact deterministic rendering catches omitted caveats, changed performance text, added claims.
             err('rendered document differs from verified template')
+    interpretation_qa=ei.audit(report)
+    errors.extend(interpretation_qa['errors'])
     valid=sum(i['signal'] is not None for r in report['regions'].values() for g in r['groups'] for i in g['items'])
-    return {'status':'FAIL' if errors else readiness(report,data_dir) if html is not None else 'BLOCKED' if not valid else 'WARN','checked_evidence':checked,'valid_evidence':valid,'verified_payload_hashes':hashes,'source_numeric_checks':raw_checks,'rendered_checked':html is not None,'errors':errors,'scope':'bounded template, source traceability, numeric and rule checks; no causal or model certification; TD01 free text excluded from independent numeric check'}
+    return {'status':'FAIL' if errors else readiness(report,data_dir) if html is not None else 'BLOCKED' if not valid else 'WARN','checked_evidence':checked,'valid_evidence':valid,'verified_payload_hashes':hashes,'source_numeric_checks':raw_checks,'rendered_checked':html is not None,'interpretation_qa':interpretation_qa,'errors':errors,'scope':'bounded template, source traceability, numeric, rule and conditional interpretation checks; no causal or model certification; TD01 free text excluded from independent numeric check'}
 
 def publish(out,health,qa,model):
     out=Path(out);report=build(health,qa,model); pre=audit(report,health,qa,model,out/'data'); status='FAIL' if pre['errors'] else readiness(report,out/'data'); html=render(report,status)
     result=pre if status=='FAIL' else audit(report,health,qa,model,out/'data',html)
     if result['status']=='FAIL':html=render(report,'FAIL')
+    exports=ex.exports(report,result['status'],html)
+    result['artifact_sha256']={'research_report.html':sha(html.encode()),**{name:sha(raw) for name,raw in exports.items()}}
     result.update(patch=report['patch'],generated=report['generated'],policy=POLICY,report_sha256=sha(json.dumps(report,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()),html_sha256=sha(html.encode()))
     for name,obj in [('research_report.json',report),('research_report_qa.json',result)]: (out/'data'/name).write_text(json.dumps(obj,ensure_ascii=False,separators=(',',':'),allow_nan=False),encoding='utf-8')
-    (out/'research_report.html').write_text(html,encoding='utf-8');return result
+    (out/'research_report.html').write_text(html,encoding='utf-8')
+    for name,raw in exports.items():(out/name).write_bytes(raw)
+    return result
