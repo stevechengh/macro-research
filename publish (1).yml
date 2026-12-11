@@ -46,7 +46,7 @@ jobs:
       - name: Test engines (synthetic)
         run: |
           for f in test_*.js; do node "$f"; done
-          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation test_release_acceptance test_investment_decision test_valuation_river
+          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation test_research_report test_economic_interpretation test_release_acceptance test_investment_decision test_valuation_river test_workspace_ui
       - name: Collect approved sources and build static site
         env:
           MACRO_LONG_TERM_ARCHIVE: ${{ vars.MACRO_LONG_TERM_ARCHIVE }}

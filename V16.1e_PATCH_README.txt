@@ -1,0 +1,38 @@
+Macro Research V16.1e — Unified Command Center
+===============================================
+適用 V16.1c 或 V16.1d（依使用者提供的 macro-research-main (1).zip 建立累積 UI 更新）。
+將 Patch ZIP 的內容直接解壓縮到 Repository 根目錄並覆蓋同名檔案。
+務必一併覆蓋 .github/workflows/publish.yml；根目錄 publish.yml 僅為同步參考副本。
+
+1. UI / Navigation
+- 首頁、研究、報告及驗收採深色藍／青色共用視覺系統，支援桌面及手機。
+- 主導覽列固定；首頁、估值、配置原因、報告、驗收、當前國別的研究使用同文件路由。
+- 無 iframe。原研究引擎第一次進入研究頁時才初始化；首頁不執行其資料抓取。
+- 因舊研究引擎使用 const country 與全域狀態，美台國別互換須重新載入同一工作台，並非完全無刷新 SPA。
+- 靜態報告及驗收頁採 Shadow DOM 隔離原 CSS 和 ID，並檢查發布時間與版本。
+- 原始獨立 research.html、research_report.html、release_acceptance.html 仍可直接開啟；原研究頁提供返回首頁連結。
+- 首頁真實證據計數、資產配置及河流圖均使用現有資料，不生成虛構金融曲面或行情。
+- 固定／百分位模式、日週月季年、範圍、自訂六倍率、Goodinfo 外部參考均保留。
+
+2. Data protection
+- 保留並強化首頁離線／過期／版本混合保護。非合格資料不顯示新配置。
+- 既有模型與配置、估值規則及外部來源不變；只改發布版本與呈現。
+- index.html 原始研究頁 HTML 因主題及導覽修改而改變 SHA-256；12 組核心模型識別元件不變。
+- 仍保存原始研究頁 research.html 並將它與 model_sha256 比對；組合首頁可確定性重算。
+- 舊版本驗收 ZIP 請使用對應版本的驗證程式；新版不宣稱向下重播不同發布版本。
+- 同步實際 Workflow，保留 V16.1c 盤後排程與估值快取恢復程序、長期封存及完整驗收。
+
+3. Test results
+- 134 Python tests PASS, 11 JavaScript test programs PASS.
+- Chromium 1440px US / 390px TW, intercepted HTTP fixture replay: home, report, acceptance, research, river controls and offline guard PASS.
+- Empty-build verification bundle: 75 files verified; expected BLOCKED due no-network data, no replay errors.
+- Previous V16.1 real release input replay: 60/25/15 allocation unchanged, 3 monthly valuation pairs, valuation UNKNOWN, no decision audit errors.
+- No official remote API or real GitHub HTTPS/PWA deployment was tested in this UI patch.
+
+4. After deploy
+- https://stevechengh.github.io/macro-research/?v=161e_01
+- https://stevechengh.github.io/macro-research/?country=US#overview
+- https://stevechengh.github.io/macro-research/?country=TW#overview
+- https://stevechengh.github.io/macro-research/#report
+- https://stevechengh.github.io/macro-research/#acceptance
+- https://stevechengh.github.io/macro-research/verification_bundle.zip?v=161e_01

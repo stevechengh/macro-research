@@ -6,7 +6,7 @@ import datetime as dt, hashlib, json, math
 from pathlib import Path
 import taiex_valuation as tv
 import valuation_river as vr
-PATCH='16.1c'; POLICY='V16.1-allocation-01'
+PATCH='16.1e'; POLICY='V16.1-allocation-01'
 PRESETS={'RECOVERY':(80,15,5),'GROWTH':(75,15,10),'OVERHEAT':(45,30,25),'CONTRACTION':(30,45,25),'MIXED':(60,25,15)}
 ADJUST={'VERY_LOW':10,'LOW':5,'FAIR':0,'HIGH':-10,'VERY_HIGH':-20,'UNKNOWN':0}
 LABEL={'RECOVERY':'復甦候選','GROWTH':'溫和成長','OVERHEAT':'成長與通膨壓力','CONTRACTION':'收縮／防禦','MIXED':'訊號分歧／轉折未明','UNKNOWN':'核心資料不足'}

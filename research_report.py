@@ -85,7 +85,7 @@ def comparison_text(e):
 def evidence_text(e):
     return '｜'.join((e['name']+' ('+e['id']+')',e['date'] or '無有效觀測期',e['mode'], '本期 '+fmt(e['value'],e['unit']), '比較期 '+fmt(e['previous'],e['unit']), '差值 '+fmt(e['delta'],e['delta_unit']), '比較間隔 '+comparison_text(e),e['rule_text'],CLASS.get(e['classification'],'不明訊號')))
 def safe_url(s):return isinstance(s,str) and urlparse(s).scheme=='https' and bool(urlparse(s).netloc)
-def render(report, status):
+def _render_original(report, status):
     e=lambda x:escape(str(x),quote=True)
     out=['<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Macro Research｜證據式研究報告</title><style>body{font:16px/1.65 system-ui,sans-serif;background:#f5f7fa;color:#172536;margin:0}main{max-width:1000px;margin:auto;padding:24px}section,article{background:white;border:1px solid #dbe2ea;border-radius:10px;padding:20px;margin:14px 0}h1,h2,h3{line-height:1.3}h1{font-size:30px}h2{font-size:23px}h3{font-size:18px}small,.muted{color:#526174}a{color:#205a9e}li{margin:8px 0;overflow-wrap:anywhere}details{margin:10px 0}summary{cursor:pointer;font-weight:600}.pill{display:inline-block;border:1px solid #ccd6df;padding:2px 8px;border-radius:6px;font-size:13px}.adverse{color:#9f3030}.positive{color:#176248}nav a{margin-right:18px}code{overflow-wrap:anywhere}@media(max-width:600px){main{padding:12px}section,article{padding:12px}}@media print{body{background:white}article{break-inside:avoid}}</style></head><body><main>', '<nav><a href="index.html">返回總覽</a><a href="#US">美國</a><a href="#TW">台灣</a><a href="data/research_report.json">完整證據 JSON</a><a href="data/research_report_qa.json">報告 QA</a><a href="verification_bundle.zip" download>完整驗收 ZIP</a><a href="#linkage">美台關聯</a></nav>', '<h1>證據式總體經濟研究報告</h1>', '<p>發布快照：'+e(report['generated'])+'｜'+e(report['patch'])+'｜報告 QA：'+e(status)+'。此頁為固定發布快照，不代表瀏覽時最新資料。</p>']
     if status=='FAIL':return ''.join(out+['<p>證據驗證失敗，研究結論已隱藏。</p></main></body></html>'])
@@ -147,6 +147,14 @@ class Extract(HTMLParser):
         if self.current:self.current[1][self.current[2]]+=data
     def handle_endtag(self,tag):
         if self.current and self.current[0]==tag:self.current=None
+
+
+def render(report, status):
+    raw=_render_original(report, status)
+    if report.get('patch')=='16.1e':
+        from workspace_ui import theme_static
+        return theme_static(raw)
+    return raw
 
 def readiness(report,data_dir):
     valid=[sum(i['signal'] is not None for g in r['groups'] for i in g['items']) for r in report['regions'].values()]

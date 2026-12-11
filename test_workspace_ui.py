@@ -1,0 +1,23 @@
+"""Build/verification checks for unified UI, no network or browser required."""
+import json,re,tempfile,unittest
+from pathlib import Path
+import publish_web as pw,verification_bundle as vb,decision_dashboard as dd,model_identity as mi,workspace_ui as wu
+
+class WorkspaceTests(unittest.TestCase):
+    def test_compose_and_verify(self):
+        with tempfile.TemporaryDirectory() as t:
+            site=Path(t)/'site';pw.build(site,False)
+            raw=(site/'index.html').read_text();research=(site/'research.html').read_text();decision=json.loads((site/'data/investment_decision.json').read_text())
+            self.assertEqual(raw,dd.render(decision,research));self.assertNotIn('<iframe',raw)
+            self.assertIn('shadowrootmode="open"',raw);self.assertIn('id="mr-research-engine"',raw)
+            self.assertIn('data-mr-route="report"',raw);self.assertIn('data-mr-route="qa"',raw)
+            self.assertIn('16.1e',raw);self.assertIn('offline',raw)
+            self.assertEqual(mi.identity(research),mi.identity((pw.ROOT/'index.html').read_text()))
+            self.assertEqual(vb.verify(site/vb.BUNDLE)['errors'],[])
+            self.assertIn('color-scheme:dark',(site/'research_report.html').read_text());self.assertIn('color-scheme:dark',(site/'release_acceptance.html').read_text())
+            # Tampered homepage with refreshed bundle manifest still rejected by deterministic replay.
+            (site/'index.html').write_text(raw.replace('COMMAND CENTER · V16.1e','TAMPERED',1));vb.build(site);self.assertEqual(vb.verify(site/vb.BUNDLE)['status'],'FAIL')
+    def test_theme_only_preserves_content(self):
+        a='<style>body{color:black}</style><main><h1>Report</h1><p>2026-01-01</p></main>'
+        self.assertEqual(wu.theme_static(a).split('</style>')[1],a.split('</style>')[1])
+        self.assertIn('color-scheme:dark',wu.theme_static(a))
