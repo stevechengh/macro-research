@@ -1,0 +1,37 @@
+Macro Research V16.1b - daily TAIEX close and valuation display recovery
+Base: V16.1a. Apply ZIP at repository root, preserving directory hierarchy.
+
+Changes:
+1. Add TWSE open dataset 11755, official daily close CSV (no intraday quotes).
+   https://data.gov.tw/dataset/11755
+   https://www.twse.com.tw/indicesReport/MI_5MINS_HIST?response=open_data
+   Dataset marked Government Open Data License v1. Date, close, source, acquisition
+   state preserved in taiex_valuation_inputs.json schema 3 and investment_decision.json.
+   TODAY_CLOSE = latest available dated close matches Taiwan local snapshot date;
+   LATEST_CLOSE = latest returned close within 7 calendar days; not confirmation of
+   exchange calendar; STALE/UNAVAILABLE explicitly displayed. Daily close is display
+   only, never substituted for month-end index/P/E or used in allocation.
+2. Show partial month-end index history as a line with no fake valuation bands;
+   daily trend chart (open by default when no valuation bands) and explicit date.
+3. Preserve V16.1a full-table DGBAS query, add metadata-selected monthly filtered
+   query fallback from official API manual sections 4, 6. Diagnose full-table and
+   filtered failure, reject ambiguous indicator/classification labels, retain original
+   same-month source agreement and 108/120 sample + consecutive 12 month gate.
+   https://nstatdb.dgbas.gov.tw/dgbasAll/download/API%E8%AA%AA%E6%98%8E%E6%96%87%E4%BB%B6.pdf
+4. QA-06.4 and complete bundle/archive paths support 16.1b. Existing economic models,
+   allocation policy and all other indicators unchanged. Older bundle deterministic
+   replay requires the corresponding historical patch, not current renderer.
+5. Retain existing four-hour schedule; add weekday 14:40 Taiwan time post-close
+   trigger (UTC 06:40, GitHub may delay; source publication may lag). Update BOTH
+   .github/workflows/publish.yml and root reference publish.yml. No new API key.
+
+Testing: 125 Python tests (full suite before final display-only wording), 11 JS
+scripts, 13 decision tests after display changes; desktop and mobile browser smoke
+using synthetic valuation data, simulated offline; prior V16.1 actual valuation
+snapshot replay (3 points, UNKNOWN, 44,732.94 last monthly point) renders partial
+curve. No live API validation: local DNS failed; no actual V16.1a bundle available
+for its DGBAS errors. This does NOT assert that 10 years of official history have
+been obtained, nor guarantee current-day source publication. Deployment required.
+
+After deployment download verification_bundle.zip; inspect data/taiex_valuation_inputs.json
+(history error and query_mode, daily date), data/investment_decision.json and QA-06.4.

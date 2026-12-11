@@ -199,7 +199,7 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':os.getenv('MACRO_LONG_TERM_ARCHIVE','').lower()=='true','patch':'16.1a','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':os.getenv('MACRO_LONG_TERM_ARCHIVE','').lower()=='true','patch':'16.1b','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
     health['collection_summary']={'configured':len(status)-health['reason_counts'].get('not_approved',0),'disabled':health['reason_counts'].get('not_approved',0),'failed_configured':counts['failed']-health['reason_counts'].get('not_approved',0)}
     health['us_series_audit']={path[3:-5]:r['series_audit'] for path,r in status.items() if path.startswith('us/')}
     health['source_diagnostics']={path:r['source_diagnostics'] for path,r in status.items() if 'source_diagnostics' in r}
@@ -255,6 +255,7 @@ def build(out, collect=True):
     decision_qa=dd.publish(out,health,report,model, json.loads((out/'data/research_report.json').read_text(encoding='utf-8')),research,tv.collect(collect))
     report['checks'].append(qa.check('QA-05.4','QA-05',decision_qa['status'],'investment decision arithmetic','Uniform research policy, not validated returns',errors=decision_qa['errors'],valuation_status=decision_qa['valuation_status']))
     report['checks'].append(qa.check('QA-06.3','QA-06','PASS' if decision_qa['valuation_status']=='VALID' else 'WARN','TAIEX monthly valuation','FSC + DGBAS official datasets; overlap verified before merging; monthly matched price and P/E; missing or stale inputs never adjust allocation',valuation_status=decision_qa['valuation_status'],diagnostics=decision_qa['valuation_diagnostics'],crosscheck=decision_qa['valuation_crosscheck']))
+    report['checks'].append(qa.check('QA-06.4','QA-06','PASS' if decision_qa['daily_index_status']=='TODAY_CLOSE' else 'WARN','TAIEX daily close availability','Official open daily close; display only; never substitute for monthly valuation',daily_status=decision_qa['daily_index_status']))
     health['investment_decision_summary']=decision_qa
     report['counts']={s:sum(c['status']==s for c in report['checks']) for s in qa.STATES}
     report['groups']={g:{s:sum(c['group']==g and c['status']==s for c in report['checks']) for s in qa.STATES} for g in report['groups']}

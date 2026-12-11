@@ -4,8 +4,8 @@ from pathlib import Path
 from prediction_archive import encoded,read
 import model_identity as mi
 
-PATCH='16.1a'
-SUPPORTED=('16.0-rc1','16.1','16.1a')
+PATCH='16.1b'
+SUPPORTED=('16.0-rc1','16.1','16.1a','16.1b')
 
 def build(h,q,m,l,rr,receipt,market):
     checks=[]
@@ -31,13 +31,13 @@ def build(h,q,m,l,rr,receipt,market):
     add('full_site','NOT_TESTED','真實 HTTPS / 排程 / PWA / 全站原有文字需外部驗收')
     add('etf_total_return','NOT_TESTED','未取得已授權且獨立核實的 ETF 含息報酬資料')
     add('causal_validity','NOT_TESTED','經濟因果、情境預測及跨國傳導仍為研究假設')
-    if patch in ('16.1','16.1a'):
+    if patch in ('16.1','16.1a','16.1b'):
         d=next((c for c in q['checks'] if c['id']=='QA-05.4'),{})
         v=next((c for c in q['checks'] if c['id']=='QA-06.3'),{})
         add('investment_decision',d.get('status','BLOCKED'),'統一配置規則與資料追溯；未驗證投資報酬')
         add('taiex_valuation',v.get('status','WARN'),'月資料估值；缺資料不調整配置')
     critical={'snapshot','publisher_qa','report','model_identity','model_protection','workflow','market_arithmetic'}
-    if patch in ('16.1','16.1a'):critical.add('investment_decision')
+    if patch in ('16.1','16.1a','16.1b'):critical.add('investment_decision')
     tech='FAIL' if any(x['status']=='FAIL' for x in checks) else 'BLOCKED' if any(x['status']!='PASS' for x in checks if x['id'] in critical) else 'PASS'
     return {'schema_version':1,'patch':patch,'generated':h['generated'],'software_gate':tech,'release_gate':'FAIL' if tech=='FAIL' else 'REVIEW_REQUIRED' if tech=='PASS' and archived else 'BLOCKED','economic_certification':'BLOCKED','production_model':'K2','promotion_gate':'BLOCKED','checks':checks,'archive_status':status,'workflow_finalized':final,'market':market,'model_identity':ident,'scope':'RC engineering gate only; no automatic stable release or economic certification; archive and data rights require operator review'}
 

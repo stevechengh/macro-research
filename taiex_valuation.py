@@ -8,6 +8,44 @@ SOURCES={'pe':{'dataset':'104039','field':'本益比','name':'證期局 t24 上�
 for v in SOURCES.values():
     v.update(url='https://stat.fsc.gov.tw/api/v1/public/datasets/'+v['dataset']+'/export',metadata='https://data.gov.tw/dataset/'+v['dataset'],license='政府資料開放授權條款第1版 https://data.gov.tw/license')
 WINDOW=120; MIN=108; MAX_AGE=75
+DAILY={'dataset':'11755','name':'證交所發行量加權股價指數歷史資料（每日收盤）','url':'https://www.twse.com.tw/indicesReport/MI_5MINS_HIST?response=open_data','metadata':'https://data.gov.tw/dataset/11755','license':'政府資料開放授權條款第1版 https://data.gov.tw/license'}
+TZ_TW=dt.timezone(dt.timedelta(hours=8))
+
+def local_day(asof):
+    d=dt.datetime.fromisoformat(asof.replace('Z','+00:00'))
+    return d.astimezone(TZ_TW).date() if d.tzinfo else d.date()
+
+def parse_daily(raw,today):
+    """Official open CSV, exact closing index column; never use a quote or total return index."""
+    try:text=raw.decode('utf-8-sig')
+    except UnicodeDecodeError:text=raw.decode('cp950')
+    rows=list(csv.reader(io.StringIO(text)));header=[norm(x) for x in rows[0]] if rows else []
+    if header.count('日期')!=1 or header.count('收盤指數')!=1:raise ValueError('TWSE daily CSV header mismatch')
+    i,j=header.index('日期'),header.index('收盤指數');out={}
+    for row in rows[1:]:
+        if not any(norm(x) for x in row):continue
+        if len(row)!=len(header):raise ValueError('TWSE daily row width mismatch')
+        day=announcement(row[i]);n=float(norm(row[j]).replace(',',''))
+        if day>today or not math.isfinite(n) or not 0<n<=1000000:raise ValueError('TWSE invalid daily observation')
+        d=day.isoformat()
+        if d in out and out[d]!=n:raise ValueError('TWSE conflicting daily duplicate')
+        out[d]=n
+    if not out:raise ValueError('TWSE no daily close')
+    return {'rows':[{'date':d,'close':n} for d,n in sorted(out.items())]}
+
+def evaluate_daily(doc,asof):
+    today=local_day(asof);obj=doc.get('daily');rows=[]
+    if obj is None:return {'status':'UNAVAILABLE','latest':None,'rows':[],'source':DAILY,'error':'未取得每日指數資料'}
+    if any(obj.get(k)!=v for k,v in DAILY.items()):raise ValueError('daily source identity mismatch')
+    seen=set()
+    for r in obj.get('rows',[]):
+        d=dt.date.fromisoformat(r['date']);n=r['close']
+        if d>today or d.isoformat() in seen or isinstance(n,bool) or not isinstance(n,(int,float)) or not math.isfinite(n) or not 0<n<=1000000:raise ValueError('invalid daily close record')
+        seen.add(d.isoformat());rows.append({'date':d.isoformat(),'close':n})
+    rows.sort(key=lambda r:r['date']);last=rows[-1] if rows else None
+    status='UNAVAILABLE' if not last else 'STALE' if (today-dt.date.fromisoformat(last['date'])).days>7 or obj.get('state') not in ('live','recent_cache') else 'TODAY_CLOSE' if last['date']==today.isoformat() else 'LATEST_CLOSE'
+    return {'status':status,'latest':last,'rows':rows,'source':DAILY,'state':obj.get('state'),'fetched':obj.get('fetched'),'error':obj.get('error',''),'as_of_local_date':today.isoformat()}
+
 DGBAS_BASE='https://nstatdb.dgbas.gov.tw/dgbasAll/webMain.aspx?sdmx/'
 DGBAS={
  'pe':{'table':'A110401010','name':'上市股票平均每股市值及獲利概況','labels':['本益比','本益比(%)','本益比(倍)']},
@@ -88,7 +126,7 @@ def parse_dgbas(raw,kind,observed_on):
     # Documentation: series index uses zero-based positions of dimension values, not their IDs.
     if len(series)>1 and any(len(x['values'])!=1 for x in series[1:]):raise ValueError('DGBAS unexpected multiple classifications')
     vals=series[0]['values'];matches=[i for i,x in enumerate(vals) if norm(x['name']) in spec['labels']]
-    if len(matches)!=1:raise ValueError('DGBAS required indicator name missing/ambiguous')
+    if len(matches)!=1:raise ValueError('DGBAS required indicator name missing/ambiguous; available: '+str([x.get('name') for x in vals])[:180])
     key=':'.join(map(str,[matches[0]]+[0]*(len(series)-1)))
     entries=doc['data']['series'][key]['observations'];time_values=obs['values']
     if not isinstance(entries,dict):raise ValueError('DGBAS unsupported observation structure')
@@ -115,6 +153,25 @@ def parse_dgbas(raw,kind,observed_on):
     if not rows:raise ValueError('DGBAS no monthly observations')
     return {'rows':sorted(rows.values(),key=lambda r:r['month']),'observed_months':sorted(observed),'skipped':skipped,'selected_label':vals[matches[0]]['name']}
 
+def load_dgbas(spec,kind,today):
+    """Try full table then metadata-selected monthly request per official API manual §4,6."""
+    try:return {**parse_dgbas(rel.download(spec['url']),kind,today.isoformat()),'query_mode':'full_table','query_url':spec['url']}
+    except Exception as first:
+        first_error=rel.error_text(first)
+    try:
+        meta=json.loads(rel.download(spec['url']+'all'));structure=meta['structure'];series=structure['dimensions']['series']
+        if norm(structure['name'])!=norm(spec['name']):raise ValueError('DGBAS table title mismatch')
+        if not series or any(len(x['values'])!=1 for x in series[1:]):raise ValueError('DGBAS ambiguous classifications')
+        matches=[x for x in series[0]['values'] if norm(x['name']) in spec['labels']]
+        if len(matches)!=1:raise ValueError('DGBAS indicator missing/ambiguous; available: '+str([x.get('name') for x in series[0]['values']])[:150])
+        ids=[str(matches[0]['id'])]+[str(x['values'][0]['id']) for x in series[1:]]
+        if any(not re.fullmatch(r'[1-9][0-9]*',x) for x in ids):raise ValueError('DGBAS unsupported dimension identifier')
+        last=today.replace(day=1)-dt.timedelta(days=1)
+        url=spec['url']+'.'.join(ids)+'.M&startTime='+str(last.year-21)+'-M1&endTime='+str(last.year)+'-M'+str(last.month)
+        return {**parse_dgbas(rel.download(url),kind,today.isoformat()),'query_mode':'monthly_filtered','query_url':url,'full_table_error':first_error}
+    except Exception as second:raise ValueError('full table: '+first_error+'; filtered: '+rel.error_text(second)) from second
+
+
 def preserve_history(old,new,kind):
     """Retain only omitted older months of the same source. Do not fill explicit gaps,
     resurrect invalid observations or silently combine conflicting vintages.
@@ -134,25 +191,26 @@ def collect(enabled=True):
             if not enabled:r={'state':'failed','error':'no-network build','rows':[]}
             else:
                 def loader():
-                    raw=rel.download(spec['url']);new=parse(raw,k) if family=='FSC' else parse_dgbas(raw,k,dt.datetime.now(dt.timezone.utc).date().isoformat())
+                    new=parse(rel.download(spec['url']),k) if family=='FSC' else load_dgbas(spec,k,dt.datetime.now(TZ_TW).date())
                     return preserve_history(rel.readcache(key),new,k)
                 r=rel.cached(key,loader,False)
-            dest[k]={**spec,**{a:r[a] for a in ('state','error','fetched','rows','skipped','selected_label','retained_months','history_note','observed_months') if a in r}}
+            dest[k]={**spec,**{a:r[a] for a in ('state','error','fetched','rows','skipped','selected_label','retained_months','history_note','observed_months','query_mode','query_url','full_table_error') if a in r}}
             dest[k].setdefault('rows',[])
-    return {'schema_version':2,'sources':result,'history':history}
+    daily=rel.cached('TWSE_TAIEX_DAILY',lambda:parse_daily(rel.download(DAILY['url']),dt.datetime.now(TZ_TW).date()),False) if enabled else {'state':'failed','error':'no-network build','rows':[]}
+    return {'schema_version':3,'sources':result,'history':history,'daily':{**DAILY,**{k:daily[k] for k in ('state','error','fetched','rows') if k in daily},'rows':daily.get('rows',[])}}
 
 def quantile(vals,p):
     a=sorted(vals);x=(len(a)-1)*p;i=int(x);return a[i]+(a[min(i+1,len(a)-1)]-a[i])*(x-i)
 def bucket(p):return 'VERY_LOW' if p<10 else 'LOW' if p<30 else 'FAIR' if p<70 else 'HIGH' if p<90 else 'VERY_HIGH'
 def evaluate(doc,asof):
     today=dt.date.fromisoformat(asof[:10]);maps={};reasons=[];diagnostics={};families={}
-    if doc.get('schema_version') not in (1,2):raise ValueError('valuation schema')
+    if doc.get('schema_version') not in (1,2,3):raise ValueError('valuation schema')
     for family,srcs,objs in [('FSC',SOURCES,doc['sources']),('DGBAS',DGBAS,doc.get('history',{}))]:
         bykind={}
         for k,src in srcs.items():
             obj=objs.get(k)
             if obj is None:
-                if family=='FSC' or doc.get('schema_version')==2:raise ValueError('missing valuation source')
+                if family=='FSC' or doc.get('schema_version') in (2,3):raise ValueError('missing valuation source')
                 bykind[k]={};continue
             if any(obj.get(n)!=v for n,v in src.items()):raise ValueError('valuation source identity mismatch')
             seen={};all_months=set()
@@ -163,7 +221,7 @@ def evaluate(doc,asof):
                 all_months.add(m)
                 if end(m)<=today and a<=today:seen[m]={**r,'provider':family,'available_on':a.isoformat()}
             bykind[k]=seen
-            diagnostics[family+'_'+k]={'state':obj.get('state'),'count':len(seen),'first':min(seen,default=None),'last':max(seen,default=None),'error':obj.get('error',''),'retained_months':obj.get('retained_months',0),'url':src['url']}
+            diagnostics[family+'_'+k]={'state':obj.get('state'),'count':len(seen),'first':min(seen,default=None),'last':max(seen,default=None),'error':obj.get('error',''),'retained_months':obj.get('retained_months',0),'url':obj.get('query_url',src['url']),'query_mode':obj.get('query_mode'),'full_table_error':obj.get('full_table_error','')}
         families[family]=bykind
     f,g=families['FSC'],families['DGBAS'];cross={}
     for k in SOURCES:
@@ -202,4 +260,4 @@ def evaluate(doc,asof):
             if obj.get('state') not in ('live','recent_cache'):reasons.append(k+'：最新資料來源未成功更新')
     if any(c['mismatches'] for c in cross.values()):reasons.append('官方來源重疊數值不一致，暫停估值調整')
     if not compatible and any(g[k] for k in SOURCES) and (not latest or latest['rank'] is None or (today-end(latest['month'])).days>MAX_AGE):reasons.append('主計總處歷史資料與證期局重疊月份不足或數值不一致，禁止混接')
-    return {'status':'VALID' if not reasons else 'UNKNOWN','reasons':reasons,'latest':latest,'valuation':bucket(latest['rank']) if not reasons else 'UNKNOWN','points':points,'window_months':WINDOW,'min_prior':MIN,'scope':'月資料；上市市場本益比代理加權指數估值，不是官方指數EPS；歷史修訂資料、非真正逐日即時或前瞻回測。','sources':SOURCES,'history_sources':DGBAS,'diagnostics':diagnostics,'crosscheck':cross}
+    return {'status':'VALID' if not reasons else 'UNKNOWN','reasons':reasons,'latest':latest,'valuation':bucket(latest['rank']) if not reasons else 'UNKNOWN','points':points,'window_months':WINDOW,'min_prior':MIN,'scope':'月資料；上市市場本益比代理加權指數估值，不是官方指數EPS；歷史修訂資料、非真正逐日即時或前瞻回測。','sources':SOURCES,'history_sources':DGBAS,'diagnostics':diagnostics,'crosscheck':cross,'daily_index':evaluate_daily(doc,asof),'index_history':[{'month':m,'index':r['value']} for m,r in sorted(idx.items())]}
