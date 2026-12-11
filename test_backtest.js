@@ -17,3 +17,12 @@ const ydef={id:'CPIAUCSL',freq:'M',mode:'yoy'};
 const yr=[['2024-01-01',100],['2025-01-01',110],['2025-02-01',120]];
 assert.equal(H.context([ydef],{CPIAUCSL:yr},'2025-04-01','revised').get('CPIAUCSL'),null);
 console.log('PASS V15.1j missing latest YoY endpoint protection');
+// V15.3a: quarter age from END; release lags and live gate unchanged.
+const oldQ=[['1999-10-01',100],['2000-01-01',102],['2000-04-01',999]];
+let hq=H.context([q],{GDPC1:oldQ},'2000-06-30','revised');assert.equal(hq.get('GDPC1','level',1).v,102);assert.equal(hq.diagnostics().find(x=>x.id==='GDPC1').age_days,91);
+assert.equal(H.context([q],{GDPC1:oldQ.slice(0,2)},'2000-10-01','revised').get('GDPC1'),null);
+assert.equal(H.context([q],{GDPC1:oldQ.slice(0,2)},'2000-06-30','live').get('GDPC1'),null);
+let miss=H.context([q],{},'2000-06-30','revised');assert.equal(miss.get('GDPC1'),null);assert.equal(miss.diagnostics().find(x=>x.id==='GDPC1').status,'NO_SERIES');
+let early=H.context([q],{GDPC1:[['2000-04-01',100]]},'2000-06-30','revised');assert.equal(early.get('GDPC1'),null);assert.equal(early.diagnostics().find(x=>x.id==='GDPC1').status,'NOT_AVAILABLE_AS_OF');
+let stale=H.context([q],{GDPC1:oldQ.slice(0,2)},'2001-01-31','revised');assert.equal(stale.get('GDPC1'),null);assert.equal(stale.diagnostics().find(x=>x.id==='GDPC1').status,'STALE');
+console.log('PASS historical period-end age, unchanged live policy, no early-release leakage, diagnostic categories');

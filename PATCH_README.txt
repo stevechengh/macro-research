@@ -1,18 +1,20 @@
-Macro Research V15.3 — Economic Model Validation (incremental patch)
-Baseline: V15.2 QA Verification Engine. 13 code/config files + this README.
-Upload 12 root files into repository root; update .github/workflows/publish.yml in its ORIGINAL directory (do not put publish.yml at root). Keep all other files. No API keys. Do not upload cache or _site.
-Commit: V15.3 - Retrospective model validation and snapshot archive
+Macro Research V15.3a — Model Reliability & Calibration
+Base: V15.3 (apply all previous patches first). Upload/replace the following ten files at repository root in one commit:
+backtest_engine.js, model_validation.js, model_validation.py, publish_web.py,
+index.html, sw.js, test_backtest.js, test_model_validation.js, test_web.py, test_static_browser.py
+Do NOT upload this README. No workflow, API key, or configuration change.
 
-What this release does:
-- data/model_validation.json: runs the EXACT embedded Theory/Historical/Calibration engines against QA-eligible published series. No synthetic source values in production. Taiwan official NDC peak/trough retrospective labels (1996–2023-04, peak exclusive/trough inclusive). US next-quarter real GDP negative QoQ proxy; NOT official recession. Model abstentions are separately counted and penalized in balanced accuracy. Chronological expanding training folds, disjoint test windows, training target before split; no changes to live parameters. Fixed k=2 and simple baseline are reported. Results on revised history with estimated release lag are exploratory, not point-in-time predictions. NDC inputs and labels overlap. Thresholds are engineering screens, not optimized or proven. US official labels and genuine point-in-time tests remain BLOCKED.
-- QA adds model evaluation results and four dated official reference values (TW score, CPI YoY, GDP YoY, PMI); not full independent verification.
-- ICSA: official dated PDF reports plus current release, explicit date/SA/identity checks, overlap and contiguous tail validation. Documented historical revision only with explicit old/new values + another matching week. Mixed vintages and provenance recorded. pdftotext optional (already on many Ubuntu runners); no bypass of stale policy. Missing PDF, mismatch, or gap retains old history. PDF layout verified against public reports; real download/parse pending deployment. No embedded observations used as fill.
-- Actions workflow adds separate data-only snapshot artifact with 30-day retention, subject to repository policy/storage. Failure doesn't block deployment. No raw cache or keys. No retroactive archive, no long-term durable store; archive_configured stays false, vintage mode disabled. Download/retain artifacts separately for long-term research. First artifact starts after deploy.
-- QA panel shows model results and report link. Service worker cache 15.3.
+Changes
+- Historical revised/vintage context freshness uses period end; release lag Q45/M30/W7/D1 unchanged, live freshness and QA gates unchanged. Actual release dates/vintages are still not known for all historical observations.
+- Unknown reason per labeled decision: core data unavailable/period mismatch/gate not met, mixed/rules not met, missing anchor/state; selected and candidate statuses; unavailable series diagnostics distinguish no series, not available as of date, stale, missing transform base, gapped/short history. These are diagnostics, not proof of a unique causal root cause. Candidate evidence includes values and dates for unknown periods; error examples include evidence.
+- Research-only binary contraction risk candidate: four equally weighted domains, at least three observed domains, each domain averages available component signals; fixed grid thresholds 0.4/0.5/0.6 and abstention margins 0.05/0.15, choose using training only. Score is not a probability, and does not replace four-phase live model. Missing components are not zero. Mixed or insufficient evidence may abstain.
+- All holdout folds, including blocked calibration folds, are included in denominator. US target release lag estimated at 45 days after target quarter end; TW label timing remains retrospective. Compare frozen K2, calibrated K1–3, evidence candidate, baseline, paired sample metrics and all-sample recall/accuracy with unknowns in denominator. Rule audit uses contraction target (growth inverse) only as association, other rules activation counts; no causal claim.
+- Existing model_validation.json (schema 2) adds candidate_model, diagnostic_summary, diagnostic_rows, rule_audit, engineering_targets, candidate_error_examples. GUI exposes key metrics and fixed-model unknown reasons. QA adds candidate US/TW checks; no automatic deployment of candidates. Existing official sources unchanged.
+- Tests: 81 Python unit tests, 9 JavaScript test scripts, mock browser US/TW pass. Synthetic fixtures verify quarter-end age and no early release, candidate training isolation, abstention, blocked-fold accounting and diagnostics. Actual historical model metrics must be computed on GitHub. No claims of actual empirical improvements yet.
+- Not fixed: ICSA PDF 403/stale, official US recession labels not enabled, true point-in-time vintages, actual archive upload, full source identity and report/market verification. Existing restrictions retained.
 
-Verification: 81 Python unittest cases, 9 JS regression suites, intercepted US/TW mobile browser tests passed. Synthetic cases deliberately test errors and missing data. Container DNS prevents live official download and actual website series inspection. Real performance, PDF extraction on GitHub, real HTTPS/PWA and artifact retention must be verified online. No economic forecast accuracy claimed.
-After both build and deploy succeed, inspect the same patch/generated in:
-https://stevechengh.github.io/macro-research/data/health.json?v=153_01
-https://stevechengh.github.io/macro-research/data/qa.json?v=153_01
-https://stevechengh.github.io/macro-research/data/model_validation.json?v=153_01
-Check GitHub Actions Artifacts: macro-snapshot-<run_id>-<attempt>.
+After deployment, check patch 15.3a and matching generated times:
+https://stevechengh.github.io/macro-research/data/health.json?v=153a_01
+https://stevechengh.github.io/macro-research/data/qa.json?v=153a_01
+https://stevechengh.github.io/macro-research/data/model_validation.json?v=153a_01
+Commit: V15.3a - Historical freshness and candidate model reliability
