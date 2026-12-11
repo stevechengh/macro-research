@@ -1,5 +1,5 @@
 /* Scoped PWA, network first, last viewed data clearly marked offline. */
-const PREFIX='macro-v15-'+self.registration.scope+'-',CACHE=PREFIX+'15.1i';
+const PREFIX='macro-v15-'+self.registration.scope+'-',CACHE=PREFIX+'15.1j';
 const path=(p)=>new URL(p,self.registration.scope).href;
 self.addEventListener('install',e=>e.waitUntil((async()=>{let c=await caches.open(CACHE);await c.addAll(['index.html','manifest.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png'].map(path));await self.skipWaiting()})()));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(let k of await caches.keys())if(k.startsWith(PREFIX)&&k!==CACHE)await caches.delete(k);await self.clients.claim()})()));

@@ -36,7 +36,7 @@ def blocked(reason,reason_code='source_error'):return {'state':'failed','error':
 
 def safe_record(r):
     # Whitelist public fields; errors come from fixed network locations (no secrets).
-    out={k:r[k] for k in ('rows','series','source','url','fetched','attempted','state','error','symbol','month','reason_code','history_warning','source_diagnostics') if k in r}
+    out={k:r[k] for k in ('rows','series','source','url','fetched','attempted','state','error','symbol','month','reason_code','history_warning','source_diagnostics','observation_sources') if k in r}
     return out
 
 def months(n=13):
@@ -111,9 +111,10 @@ def build(out, collect=True):
             return {'first':dates[0] if dates else '', 'last':dates[-1] if dates else '', 'count':len(dates)}
         if 'history_warning' in r:status[path]['history_warning']=r['history_warning']
         if 'source_diagnostics' in r:status[path]['source_diagnostics']=r['source_diagnostics']
+        if 'observation_sources' in r:status[path]['observation_sources']=r['observation_sources']
         if path.startswith('us/'):
             key=path.split('/')[-1].removesuffix('.json'); rows=r.get('rows',[])
-            status[path]['series_audit']=sd.period_audit(rows,US_FREQ[key])
+            status[path]['series_audit']=sd.period_audit(rows,US_FREQ[key],id=key)
             if r.get('state') in ('live','recent_cache') and rows:coverage_rows[key]=rows
         if 'rows' in r:status[path]['observation_period']=period(r['rows'])
         if 'series' in r:status[path]['series_periods']={k:period(v) for k,v in sorted(r['series'].items())}
@@ -132,7 +133,7 @@ def build(out, collect=True):
                 bounds={'TW_SCORE':(9,45),'TW_PMI':(0,100),'TW_NMI':(0,100),'TW_ORDER':(0,100),'TW_UNEMP':(0,100),'TW_OLD_SHARE':(0,100),'TW_DEP_RATIO':(0,300),'TW_POP_DIRECT':(15000000,30000000),'TW_WORKAGE_DIRECT':(6000000,26000000),'TW_PROD_DIRECT':(10,500),'TW_HOURS_DIRECT':(20,350)}
                 lo,hi=bounds.get(k,(-float('inf'),float('inf'))); outside=sum(not lo<=float(x[1])<=hi for x in vals)
                 current_period=dt.date.today().year*12+dt.date.today().month-1; completed=bool(periods) and periods[-1]//step<current_period//step
-                audit[k]={'expected_raw_unit':raw_unit,'range_outliers':outside,'latest_period_completed':completed,'frequency':freq,'count':len(vals),'first':dates[0].isoformat() if dates else '', 'last':dates[-1].isoformat() if dates else '', 'missing_periods':gaps,'recent_observation':valid,'state':r.get('state','failed') if vals else 'missing'}
+                audit[k]={**sd.period_audit(vals,freq,id=k),'expected_raw_unit':raw_unit,'range_outliers':outside,'latest_period_completed':completed,'frequency':freq,'count':len(vals),'first':dates[0].isoformat() if dates else '', 'last':dates[-1].isoformat() if dates else '', 'missing_periods':gaps,'state':r.get('state','failed') if vals else 'missing'}
             status[path]['series_audit']=audit
             status[path]['missing_series']=sorted(set(expected)-set(present))
     for id in sorted(ALL):
@@ -185,7 +186,7 @@ def build(out, collect=True):
             record(path,r);time.sleep(.7)
     counts={s:sum(v['state']==s for v in status.values()) for s in ('live','recent_cache','fallback_cache','failed')}
     # The build time is not the observation or last success time.
-    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1i','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
+    health={'version':'15.0','service':'macro-research-static','static':True,'generated':rel.iso(),'archive_configured':False,'patch':'15.1j','counts':counts,'reason_counts':{k:sum(v['reason_code']==k for v in status.values()) for k in sorted({v['reason_code'] for v in status.values()}- {''})},'approved_fred':sorted(fred),'approved_twse':sorted(twse),'sources':status,'taiwan_series_audit':{k:v for path,r in status.items() if path.startswith('tw/') for k,v in r.get('series_audit',{}).items()}}
     health['collection_summary']={'configured':len(status)-health['reason_counts'].get('not_approved',0),'disabled':health['reason_counts'].get('not_approved',0),'failed_configured':counts['failed']-health['reason_counts'].get('not_approved',0)}
     health['us_series_audit']={path[3:-5]:r['series_audit'] for path,r in status.items() if path.startswith('us/')}
     health['source_diagnostics']={path:r['source_diagnostics'] for path,r in status.items() if 'source_diagnostics' in r}

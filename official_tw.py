@@ -247,41 +247,21 @@ def population_windows(today=None):
         if hi>=lo:yield date(lo),date(hi)
 
 def population_history(download=_download):
-    merged={k:{} for k in POP_IDS};errors=[];details=[];first_url=''
-    def merge(part,url):
-        nonlocal first_url
-        if not first_url:first_url=url
-        for k in POP_IDS:
-            for d,v in part[k]:merged[k].setdefault(d,v)
-    def fail(stage,e):
-        errors.append(stage+': '+rel.error_text(e))
-        details.append({'stage':stage,'error':rel.error_text(e),**({'structure':e.detail} if hasattr(e,'detail') else {})})
-    # National monthly household-registration releases explicitly report all age groups.
-    # They are not forecasts, local populations or annual totals.
-    try:
-        news,news_details=population_news_history(download)
-        if news[POP_IDS[0]]:merge(news,RIS_NEWS)
-        details.extend(news_details)
-    except Exception as e:fail('RIS monthly releases',e)
-    # Try legacy CSV only if recent history still insufficient. Annual rows are rejected.
-    if len(merged[POP_IDS[0]])<24:
-        try:merge(population_csv(download(POP_RESOURCE),minimum=1),POP_RESOURCE)
-        except Exception as e:fail('official CSV',e)
-    for start,end in population_windows():
-        if len(merged[POP_IDS[0]])>=12:break
-        url=population_url(start,end)
-        try:
-            part=population_csv(download(url),minimum=1)
-            if any(not start.isoformat()<=d<=end.isoformat() for rows in part.values() for d,_ in rows):raise ValueError('MOI returned dates outside requested window')
-            merge(part,url)
-        except Exception as e:
-            fail(f'{start:%Y-%m}..{end:%Y-%m}',e)
-            # Avoid repeatedly querying a server returning 502 or timing out.
-            if isinstance(e,(urllib.error.URLError,TimeoutError)):break
-    n=len(merged[POP_IDS[0]])
-    if n<12:raise sd.StructureError('MOI: insufficient verified national monthly observations; '+ ' | '.join(errors),{'format':'CSV','attempts':details[:4],'valid_months':n})
-    if n<24:errors.append(f'Only {n} verified monthly observations; short history, target >=24; no interpolation')
-    return {'series':{k:rel.valid_rows(v.items()) for k,v in merged.items()},'source':'內政部戶政司 / 全國戶籍人口每月統計（三段年齡；老年占比、扶養比自行計算）','url':first_url,'history_warning':' | '.join(errors),'source_diagnostics':details[:8]}
+    # Only publish explicitly dated national monthly releases with per-period URLs.
+    # The annual MOI resource is intentionally excluded: V15.1i had 12 rows
+    # whose provenance could not be established from its health snapshot.
+    news,details=population_news_history(download)
+    provenance=details[0].get('accepted_periods',{})
+    dates={d for d,_ in news[POP_IDS[0]]}
+    if dates!=set(provenance) or any(not re.fullmatch(r'https://www\.ris\.gov\.tw/info-liferay/app/channel/news(?:English)?Detail/\d{7,10}',url) for url in provenance.values()) or any({d for d,_ in news[k]}!=dates for k in POP_IDS):
+        raise sd.StructureError('Population provenance mismatch',{'format':'HTML','stage':'monthly provenance','count':len(dates),'provenance_count':len(provenance)})
+    if len(dates)<12:raise sd.StructureError('MOI: insufficient verified monthly news observations',{'format':'HTML','valid_months':len(dates),'attempts':details})
+    audit=sd.period_audit(news[POP_IDS[0]],'M')
+    warning=[]
+    if audit['missing_periods']:warning.append(f"{audit['missing_periods']} missing monthly periods; no interpolation")
+    if len(dates)<60:warning.append(f"{len(dates)} verified months; structural research target 60 months")
+    return {'series':news,'source':'內政部戶政司 / 全國戶籍人口月報（逐月來源驗證；不混入年度資料）','url':RIS_NEWS,'history_warning':'; '.join(warning),'source_diagnostics':details,'observation_sources':provenance}
+
 
 def payroll_history(group, download=_download):
     errors=[];details=[];found=None
@@ -319,12 +299,12 @@ def payroll_history(group, download=_download):
     return {'series':{key:rel.valid_rows(merged.items())},'source':'主計總處 / 薪資與生產力統計月報 表'+str(TABLES[group][0])+'（歷期月資料；非年度平均）','url':first_url,'history_warning':' | '.join(errors),'source_diagnostics':details[:6]}
 
 def get(group,force=False):
-    return rel.cached('TW_15e_'+group,lambda:population_history(_download) if group=='population' else payroll_history(group,_download),force)
+    return rel.cached(('TW_15j_' if group=='population' else 'TW_15e_')+group,lambda:population_history(_download) if group=='population' else payroll_history(group,_download),force)
 
 RIS_NEWS='https://www.ris.gov.tw/info-liferay/app/channel/newsEnglish/1?view=top'
 RIS_DETAIL='https://www.ris.gov.tw/info-liferay/app/channel/newsEnglishDetail/'
 RIS_ZH_DETAIL='https://www.ris.gov.tw/info-liferay/app/channel/newsDetail/'
-RIS_ZH_SEEDS={'2026-10-01':'26309287','2026-11-01':'26337285'}
+RIS_ZH_SEEDS={'2026-10-01':'26309287','2026-11-01':'26337285','2025-07-01':'25219065','2025-06-01':'25185990','2025-05-01':'25156920','2025-04-01':'25126909','2025-03-01':'25100906','2025-02-01':'25065876','2025-01-01':'25041866','2024-12-01':'25010858'}
 # Verified public monthly report URLs, not hard-coded economic observations.
 # The live index supplies subsequent releases; every document verifies its own period.
 RIS_SEEDS={'2025-08-01':'26245243','2025-09-01':'26245245','2025-10-01':'26245246','2025-11-01':'26245248','2025-12-01':'26245250','2026-01-01':'26245251','2026-02-01':'26245253','2026-03-01':'26245255','2026-04-01':'26245256','2026-05-01':'26245257','2026-06-01':'26245259','2026-07-01':'26245260','2026-08-01':'26247263','2026-09-01':'26278262'}
@@ -374,7 +354,7 @@ def ris_news_links(raw):
         if len(ids)==1:found[d]=(RIS_ZH_DETAIL if zh else RIS_DETAIL)+next(iter(ids))
     return found
 
-def parse_ris_news(raw,expected):
+def parse_ris_news(raw,expected,raw_counts=False):
     p=RISPage();p.feed(rel.decode(raw)); text=' '.join(' '.join(p.text).split()); d=_news_period(text);zh=False
     if not d:d=_zh_news_period(text);zh=True
     if d!=expected or not month(d or ''):raise ValueError('RIS report title/period mismatch')
@@ -387,13 +367,14 @@ def parse_ris_news(raw,expected):
         matches=set(re.findall(pattern,text,re.I))
         if len(matches)!=1:raise sd.StructureError('RIS national population or age group not uniquely recognized',{'format':'HTML','period':expected,'matched_fields':len(vals)})
         vals.append(int(matches.pop().replace(',','')))
-    return _population_values(*vals)
+    validated=_population_values(*vals)
+    return tuple(vals) if raw_counts else validated
 
 def population_news_history(download=_download):
     import time
     found={d:RIS_DETAIL+i for d,i in RIS_SEEDS.items()};found.update({d:RIS_ZH_DETAIL+i for d,i in RIS_ZH_SEEDS.items()}); errors=[]
     # The first two official pages expose ~40 releases. Bounded requests.
-    for url in ('https://www.ris.gov.tw/info-liferay/app/channel/news/1?view=top',RIS_NEWS,'https://www.ris.gov.tw/info-liferay/app/channel/newsEnglish/2?view=top'):
+    for url in ('https://www.ris.gov.tw/info-liferay/app/channel/news/1?view=top',RIS_NEWS,'https://www.ris.gov.tw/info-liferay/app/channel/newsEnglish/2?view=top','https://www.ris.gov.tw/info-liferay/app/channel/newsEnglish/3?view=top','https://www.ris.gov.tw/info-liferay/app/channel/newsEnglish/4?view=top'):
         try:found.update(ris_news_links(download(url)))
         except Exception as e:errors.append(rel.error_text(e))
     out={k:[] for k in POP_IDS}; failed=[]; accepted=[]; accepted_urls={}; started=time.monotonic(); consecutive=0
@@ -401,20 +382,20 @@ def population_news_history(download=_download):
         if not month(d):continue
         if time.monotonic()-started>180 or consecutive>=4:
             errors.append('RIS bounded request budget reached');break
-        cachekey='TW_RIS_MONTH_'+d[:7].replace('-','')
+        cachekey='TW_RIS_MONTH_15j_'+d[:7].replace('-','')
         try:
             old=rel.readcache(cachekey)
-            if old and old.get('url')==u and old.get('period')==d and 'age_counts' in old:
+            if old and old.get('url')==u and old.get('period')==d and 'raw_age_counts' in old:
                 age=(dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(old['fetched'])).total_seconds()
-                if 0<=age<30*86400:vals=tuple(old['age_counts'])
+                if 0<=age<30*86400:counts=old['raw_age_counts']
                 else:old=None
             else:old=None
             if not old:
-                def load():return {'age_counts':list(parse_ris_news(download(u),d)),'period':d,'url':u}
+                def load():return {'raw_age_counts':list(parse_ris_news(download(u),d,raw_counts=True)),'period':d,'url':u}
                 r=rel.cached(cachekey,load,True)
                 if r.get('state') not in ('live','recent_cache') or r.get('period')!=d or r.get('url')!=u:raise ValueError(r.get('error','RIS download failed'))
-                vals=r['age_counts'];time.sleep(.25)
-            if len(vals)!=4 or not 15_000_000<=vals[0]<=30_000_000 or not 0<vals[1]<vals[0] or not 0<vals[2]<100 or not 0<vals[3]<300:raise ValueError('RIS cache invalid')
+                counts=r['raw_age_counts'];time.sleep(.25)
+            vals=_population_values(*counts)
             for k,v in zip(POP_IDS,vals):out[k].append((d,v))
             accepted.append(d);accepted_urls[d]=u;consecutive=0
         except Exception as e:

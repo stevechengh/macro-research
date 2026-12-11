@@ -36,6 +36,13 @@ with tempfile.TemporaryDirectory() as tmp:
         prefix='const testLocation={protocol:"https:",hostname:"macro.test",search:"?country='+c+'",hash:"#overview"};const fixtures='+json.dumps(fixtures,ensure_ascii=False)+';let offlineMode=false;let requests=[];window.fetch=async function(url){let p=new URL(url,document.baseURI).pathname;requests.push(p);let x=fixtures[p.replace("/macro-research/","")];return {ok:!!x,status:x?200:404,json:async()=>x,headers:new Headers(offlineMode?{"X-Macro-Offline":"1"}:{})}};'
         page.set_content(head+'<script>'+prefix+script,wait_until='load');page.wait_for_function('!busy&&!twBusy&&!rxOtherBusy&&rxOtherAttempted',timeout=45000)
         assert page.evaluate('isWeb&&!isLocal'),errors
+        assert page.locator('#webQuality').is_visible()
+        page.locator('#webQualitySummary').click();assert page.locator('#webQualityItems').is_visible()
+        assert '歷史覆蓋不足' in page.locator('#webQualityItems').inner_text()
+        page.locator('#webQualitySummary').click()
+        assert page.evaluate("JSON.stringify(transforms([['2024-01-01',100],['2025-01-01',110],['2025-02-01',120]],'M','yoy').map(r=>r[0]))===JSON.stringify(['2025-01-01'])")
+        assert page.evaluate("transforms([['2025-01-01',100],['2025-03-01',120]],'M','mom').length===0")
+
         assert page.evaluate("rxRead('GDPC1').valid&&rxRead('TW_GDP').valid"),page.locator('#rxStatus').inner_text()
         assert page.locator('#mobileDock').is_visible();assert not page.locator('aside nav').is_visible();assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2'),page.evaluate('[document.documentElement.scrollWidth,innerWidth]')
         assert page.evaluate("document.querySelector('#btMode option[value=vintage]').disabled")

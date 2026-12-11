@@ -11,3 +11,9 @@ let dates=H.dates('2000-01','2001-03'),labels=dates.map((d,i)=>[d,i>=6&&i<=8?1:0
 // Changing any future observation or vintage must not change the prior result.
 let a1=H.run([q,m],{GDPC1:[['1999-01-01',10],['2000-01-01',12]],UNRATE:v},'2000-05-31','revised',E);let a2=H.run([q,m],{GDPC1:[['1999-01-01',10],['2000-01-01',12],['2000-10-01',999]],UNRATE:v},'2000-05-31','revised',E);assert.deepEqual(a1,a2);
 console.log('PASS: leap month, release lag, vintage selection, no latest fallback, stale/missing, event lead/delay, confusion counts, unknown/censoring, future-observation isolation. Synthetic tests.');
+
+// A missing year-ago endpoint must not reuse an older transformed month.
+const ydef={id:'CPIAUCSL',freq:'M',mode:'yoy'};
+const yr=[['2024-01-01',100],['2025-01-01',110],['2025-02-01',120]];
+assert.equal(H.context([ydef],{CPIAUCSL:yr},'2025-04-01','revised').get('CPIAUCSL'),null);
+console.log('PASS V15.1j missing latest YoY endpoint protection');

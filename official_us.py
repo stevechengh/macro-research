@@ -562,22 +562,37 @@ def parse_claims_html(html, minimum=52):
                 j+=width
             grid.append([cells.get(k,'') for k in range(max(cells,default=-1)+1)])
         structures.append({'rows':len(grid),'headers':sd.headers(grid,4,12)})
-        # Identify exact SA initial claims and week-ending columns across multirow headers.
+        # Match the actual DOL two-level table. Dots in S.A./N.S.A. are
+        # significant tokens; remove only abbreviation dots, not other words.
+        def heading(v):
+            return re.sub(r'\s+', ' ', re.sub(r'(?<=\b[a-z])\.(?=[a-z]\b|\s|$)', '', v.lower())).strip()
+        def day_value(v):
+            for fmt in ('%m/%d/%Y','%m/%d/%y','%Y-%m-%d','%m-%d-%Y','%b %d %Y','%B %d, %Y'):
+                try:return dt.datetime.strptime(v.strip(),fmt).date()
+                except ValueError:pass
+            return None
         for i in range(min(15,len(grid))):
             for depth in (1,2,3):
-                hdr=grid[i:i+depth];n=max(map(len,hdr),default=0)
-                names=[' '.join(dict.fromkeys(r[j].lower() for r in hdr if len(r)>j and r[j])) for j in range(n)]
-                sa=[j for j,s in enumerate(names) if re.search(r'initial\s+claims?',s) and re.search(r'\bsa\b|seasonally\s+adjusted|seasonal\s+adjusted',s) and not re.search(r'\bnsa\b|unadjusted|not\s+seasonally|average|4.week|continued|change|factor',s)]
-                days=[j for j,s in enumerate(names) if re.search(r'week\s*ending|week\s*ended|\bdate\b',s)]
-                if len(sa)!=1 or len(days)!=1:continue
+                hdr=grid[i:i+depth]; body=grid[i+depth:];n=max(map(len,hdr),default=0)
+                if not body or any(day_value(v) for r in hdr for v in r):continue
+                names=[' '.join(dict.fromkeys(heading(r[j]) for r in hdr if len(r)>j and r[j])) for j in range(n)]
+                # Only exact initial claims adjusted value; never NSA, factor or 4-week.
+                sa=[j for j,name in enumerate(names) if re.fullmatch(r'initial claims? (?:sa|seasonally adjusted|seasonal adjusted)',name)]
+                days=[j for j,name in enumerate(names) if re.fullmatch(r'(?:week\s*(?:ending|ended)(?: date)?|date)',name)]
+                if len(sa)!=1:continue
+                if not days:
+                    # Observed national table has an intentionally blank first header.
+                    # Require the documented paired NSA/SA/4-week and continued-claims
+                    # structure before inferring a blank date column from weekly dates.
+                    if not names or names[0] or not any(re.fullmatch(r'initial claims? nsa',v) for v in names) or not any(re.fullmatch(r'initial claims? sa 4.week',v) for v in names) or not any(re.fullmatch(r'continued claims? sa',v) for v in names):continue
+                    probe=[day_value(r[0]) for r in body[:min(20,len(body))] if r]
+                    if len([d for d in probe if d and d.weekday()==5])<min(2,minimum):continue
+                    days=[0]
+                if len(days)!=1:continue
                 obs=[]
-                for r in grid[i+depth:]:
+                for r in body:
                     if len(r)<=max(sa[0],days[0]):continue
-                    day=None
-                    for fmt in ('%m/%d/%Y','%m/%d/%y','%Y-%m-%d','%m-%d-%Y','%b %d %Y','%B %d, %Y'):
-                        try:day=dt.datetime.strptime(r[days[0]].strip(),fmt).date();break
-                        except ValueError:pass
-                    v=_num(r[sa[0]])
+                    day=day_value(r[days[0]]);v=_num(r[sa[0]])
                     if day and day.weekday()==5 and v is not None and 1000<=v<=20_000_000 and v.is_integer():obs.append((day.isoformat(),v))
                 rows=rel.valid_rows(obs)
                 if len(rows)>=minimum:candidates.append(rows)
@@ -607,7 +622,8 @@ def _get_claims():
     rows=parse_claims_html(html)
     # Reject old/partial responses, even if they contain a valid-looking table.
     latest=dt.date.fromisoformat(rows[-1][0]); today=dt.date.today()
-    if (today-latest).days>35 or len(rows)<52:
+    audit=sd.period_audit(rows,'W',today)
+    if (today-latest).days>21 or len(rows)<52 or audit['missing_periods']>max(2, len(rows)*.02):
         raise sd.StructureError('DOL response lacks recent weekly data',{'format':'HTML','stage':'result','count':len(rows),'first':rows[0][0],'last':rows[-1][0]})
     return rows
 

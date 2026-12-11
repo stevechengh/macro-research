@@ -1,31 +1,20 @@
-Macro Research V15.1i — Data Quality / Final Source Repair
-基礎版本：已部署的 V15.1h。只覆蓋以下 6 個根目錄檔案：
-  official_us.py
-  official_tw.py
-  source_diagnostics.py
-  publish_web.py
-  sw.js
-  test_web.py
-本說明不用上傳。不要移除既有檔案，不需 API Key，不需變更 GitHub Actions。
-Commit: V15.1i - Repair final sources and classify data quality
-部署後直接開啟 https://stevechengh.github.io/macro-research/data/health.json?v=151i_01
-確認 patch=15.1i、collection_summary、data_quality、source_diagnostics。
+Macro Research V15.1j — Final source repair & research data guard
+適用：已部署 V15.1i 的 GitHub repo main。只覆蓋本 ZIP 內 10 個檔案（本說明不需上傳）。
+不增加 API Key、不修改 Workflow、不解除未授權來源限制。
 
-變更：
-1. DOL: 實際表單 strtdate/enddate/states[] 動態選單以 YYYY 查詢，仍須唯一全國及 HTML 選項，驗證週日期、季調初領及最新觀測。未使用 FRED 作備援；官方回傳格式尚待線上驗證。
-2. 台灣人口：戶政司全國每月戶口統計中英文新聞稿優先，逐月確認日期、總人口及三段年齡加總。月報清單自動發現新網址，另有已核對的歷史新聞稿網址種子（不是硬編碼數值），獨立快取、有限下載預算。原內政部 CSV 及歷史查詢備援，年度資料絕不當成月資料。至少12個月才發布，短於24個月警告；長期結構研究目標60個月，不足仍標記。
-3. Census ISRATIO: 長期工作簿優先，最新與歷史發布工作簿只補缺少的日期。季調 Total business 比率以銷售、庫存交叉核對；不同發布版次註記 mixed vintages，不能視為同一修訂版或即時回測資料。未驗證官方實際工作簿版面，不保證全數補齊。
-4. data_quality: 逐序列分類 VALID、SOURCE_MISSING、FETCH_FAILED、PARSE_FAILED、STALE、NOT_APPROVED、INSUFFICIENT_HISTORY 等；可同時有多個 flags。BLS 2025-10 CPI/CPS 已知缺漏以及衍生 RRSFS 保持空缺，不插值。這是資料覆蓋與擷取檢查，非數值或經濟模型驗收。
-5. 生產力嘗試較早同基期月報，2016/2021 基期不同不直接拼接，未進行重定基或銜接。PWA 快取版本更新。
+修改：
+1. official_us.py：依 V15.1i 真實 DOL 雙層表頭，正規化 S.A.、N.S.A.，辨識空白日期欄；只採 Initial Claims S.A.，排除未季調、因子、四週平均及續領。最新週與缺漏率檢查。
+2. official_tw.py：人口只採逐月、可追溯戶政司全國統計月報；新增 2024-12 至 2025-07 8 個已查核報告連結。逐月原始年齡人口加總檢核，改用新 cache namespace，停用來源不清楚的舊人口 fallback；不使用年度資料填入月資料。來源索引涵蓋最多36個候選月；60個月仍為目標，非完成承諾。
+3. source_diagnostics.py / publish_web.py：人口 observation_sources 逐月來源，連續共同樣本、研究覆蓋門檻（月60、季20）；US ISRATIO 使用2026/2027已查核 Census 發布日（次日判逾期，範圍外採120天估計），TW_COST採120天暫定估計，不宣稱是國發會正式日程。保留 mixed vintages 與已知官方缺漏。
+4. index.html / backtest_engine.js：精確月份／季端點成長率、缺少最新基期不沿用舊值；網頁資料品質展開區；歷史回測選擇至少60個月、比率顯示要求有效分類60月且兩實際類別各至少12月，仍保留原始混淆矩陣及輸出 eligibility；不是統計模型校準。
+5. sw.js：更新 PWA 快取 namespace。
+6. test_web.py / test_backtest.js / test_static_browser.py：回歸測試。
 
-官方參考：
-https://www.ris.gov.tw/info-liferay/app/channel/newsEnglish/1?view=top
-https://www.census.gov/mtis/current/index.html
-https://www.census.gov/mtis/historic_releases.html
-https://www.bls.gov/cpi/additional-resources/2025-federal-government-shutdown-impact-cpi-faq.htm
-https://www.bls.gov/cps/methods/2025-federal-government-shutdown-impact-cps.htm
+測試：68 Python unittest、8 JS suites、Chromium 390x844 US/TW 模擬資料靜態頁面（含品質區與成長率缺漏測試）通過。DOL 表頭來自實際 health.json，數值測試為重建 fixture，非完整真實下載驗證。正式 GitHub / HTTPS / 官方來源須部署後驗收。
 
-本地驗證：59 Python tests PASS、8 JavaScript test scripts PASS、Chromium 雙國/手機/離線合成測試 PASS。
-本地無法完成官方網站真實檔案下載驗證；需以線上 health.json 為準。HTTPS Service Worker 正式導覽需部署驗證。
-V15.1h 實際 live=47, failed=9, configured=49, disabled=7, failed_configured=2。
-V15.1i 目標（非實際結果）：live=49, failed=7, configured=49, disabled=7, failed_configured=0，台灣27/27。
+部署：上傳10個檔案到 repo 根目錄，Commit: V15.1j - Final claims repair and data quality guards
+待 GitHub Actions build & deploy 成功，再 Ctrl+F5，直接開：
+https://stevechengh.github.io/macro-research/data/health.json?v=151j_01
+確認 patch:15.1j，目標 live=49, failed=7, failed_configured=0（實際值未驗證，可含 cache）。人口歷史筆數可能降低，因為移除無法追溯的12筆，不應以筆數作唯一驗收標準。檢查 population observation_sources 與 series_periods 對應；US ICSA rows/series_audit；research_coverage 連續期間。若不符合，保留錯誤而非虛構資料。
+
+未完成：60個月完整台灣人口／生產力／工時歷史，官方數值獨立比對、NBER USREC 與其餘7個未啟用來源（共7個，包含USREC）、完整模型校準、正式 vintage 回測。V15.2 QA 接續處理。
