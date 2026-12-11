@@ -1,0 +1,41 @@
+Macro Research V15.3d — Model Consolidation & Validation Closure
+適用：已完成 V15.3c 的專案根目錄。解壓覆蓋同名檔案（含 .github 隱藏目錄）。
+不刪除 economic_optimization.js / economic_refinement.js；正式 K2 不變。
+本版不重新擬合、調參或新增經濟資料來源。所有模型選擇都來自已檢視的歷史研究，非獨立驗證。
+
+1. 新功能
+- model_consolidation.json：逐期配對 V15.3b / V15.3c、相同歷史目標、基準與資料快照；保留 unknown，計算 coverage、recall、precision、false alert rate、penalized balanced accuracy。缺少配對或指標無法計算時 BLOCKED；平衡分數或 recall 下降 REGRESSION；覆蓋率下降或誤報率增加 TRADE_OFF。這些狀態是研究治理，不自動改變任何模型。US 3m / TW 1m,3m 使用 c 作研究角色；US 6m 使用 b；TW 6m 使用 b 作比較而已，尚無合格候選。TD01 只作確認規則。
+- 轉折研究：重用 c 風險旗標，評估未來視窗內新收縮起點；僅事後已知非收縮起點的月份/季度，連續標籤不足則 censor；保留逐期錯警、持續期、原事件級 lead time。不是獨立訓練的 onset 預測器，也不可用事後標籤作即時 gate。
+- 統一研究證據 contract：來源模型、角色、日期、分數含義、原始證據、可用性、支持與反向證據（原模型有提供時）。尚未完成 V15.4 自然語言報告驗證。
+- Prediction Ledger schema 2：保留原本 c 5 筆，另外有可用時記錄 b 的 US 6m、TW 6m。舊政策 ID c 保留以支援原驗證器；每筆 b 有 model_version。仍以版本與程式 hash 分組，不將不同版本視為同一前瞻 cohort。
+- 新 QA：prediction_target_audit、model_regression:US/TW。退步與 trade-off 為 WARN，非資料或程式 FAIL。日期與目標檢查不等於結果已驗證。
+- archive_receipt.json：Workflow 每次執行後寫出 NOT_ENABLED、FAILED 或 VERIFIED_REMOTE_COMMIT。啟用時 push 後 fetch 遠端分支的 commit、驗證該 run 全部 JSON blob 的 SHA-256、manifest、ledger、consolidation、target audit，才標記 verified。檢查當次 run，不是全歷史分支稽核，也不是簽章或獨立時間證明。
+- verify_prediction_ledger.py：schema 2 先驗證 archive 內容；舊 schema 1 仍支援但沒有完整性認證。官方結果仍需人工核對匯入。無自動升級。
+- verify_research_labels.py：人工提供獨立標籤的離線驗證工具；預設 NOT_TESTED，不杜撰事件或標籤。
+
+2. GitHub 更新
+(1) 先備份/commit V15.3c，再把本 patch 解壓縮到 repository 根目錄。
+(2) 確認 .github/workflows/publish.yml 正確覆蓋；根目錄 publish.yml 不使用。
+(3) commit + push main；Actions 等候正常完成後重新整理網站。
+(4) 長期封存保持 opt-in：Settings > Secrets and variables > Actions > Variables，MACRO_LONG_TERM_ARCHIVE=true。只有在確認授權及公開分支合適後啟用。需要 contents: write。未啟用仍保留 30 天 artifact。先前已產生的 15.3c 預測不會自動補封存。
+(5) 查看 health.json、qa.json、model_validation.json、prediction_ledger.json、model_consolidation.json、archive_receipt.json。patch 15.3d；model_validation schema 5；ledger schema 2；consolidation schema 1。receipt 獨立檔由 workflow 寫出，本地 --empty 不會產生遠端收據。
+
+3. 離線測試（不下載經濟資料）
+python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation
+逐一 node test_*.js (11 支；Windows PowerShell: Get-ChildItem test_*.js | ForEach-Object { node $_.FullName; if ($LASTEXITCODE) { throw 'test failed' } })
+python publish_web.py --empty --output _site
+python test_static_browser.py  (需要 Playwright/Chromium；模擬瀏覽器，不代表實際 HTTPS 部署)
+
+4. 標籤與封存驗證
+python archive_integrity.py --archive PATH_TO_ARCHIVE --run RUN_ID-ATTEMPT
+python verify_prediction_ledger.py --archive PATH_TO_ARCHIVE --outcomes outcomes.json --asof 2027-08-01T00:00:00Z --output verified.json
+outcomes 格式：[{"region":"US","target_period":"2027-03-31","y":0,"published_at":"2027-04-30T00:00:00Z","source":"https://example.test/official"}]
+以上為格式示例（虛構結果、日期與 URL，不可作驗證資料）。
+python verify_research_labels.py --report _site/data/model_validation.json --labels labels.json --output label_validation.json
+labels 格式：[{"region":"TW","date":"2020-01-31","kind":"shock","label":"ALERT","published_at":"2020-02-01T00:00:00Z","source":"https://example.test/official"}]
+上例為格式示例，不是真實標籤。kind momentum 允許 IMPROVING/DETERIORATING/MIXED；shock 允許 ALERT/NO_ALERT。需提供涵蓋正負事件的獨立、明確定義、可追溯標籤。工具只計算歷史配對及混淆矩陣，仍需人工審查來源與獨立性。
+
+5. 驗收限制
+- 已測試 90 個 Python 單元測試、11 支 JS 測試程式、模擬 US/TW 瀏覽器；未在使用者 GitHub 實際 push 或上傳。
+- 使用 V15.3c 已提交 model_validation JSON 驗證配對與回歸判斷（US 74/73 季，TW 183/181/178 月；全部配對）。US 6m / TW 6m REGRESSION，其餘 TRADE_OFF。這不是重新擷取最新資料，也不是獨立績效。
+- ICSA 403、NBER 正式標籤、即時歷史版本、動能及衝擊獨立標籤、前瞻結果均未解決。正式 promotion gate 一律 BLOCKED。可開始 V15.4 報告改善，但不能宣稱模型已認證。

@@ -22,7 +22,14 @@ def ledger(model):
         live=model.get(region,{}).get('live_research') or {}
         for h,r in live.get('risk',{}).items():
             records.append({'region':region,'horizon':h,'origin_date':live['date'],'target_period':target(live['date'],region,h),'target_definition':'negative real GDP QoQ in target quarter' if region=='US' else 'NDC contraction at target month','prediction':r['prediction'],'score':r['score'],'state':r['state'],'baseline':live['baseline'],'td01':live['td01'],'evidence':r['evidence'],'evidence_qa':live['evidence_qa']['status']})
-    return {'schema_version':1,'generated':model['generated'],'patch':model['patch'],'policy':'V15.3c-frozen-01','model_sha256':model.get('model_sha256'),'runner_sha256':model.get('runner_sha256'),'optimization_sha256':model.get('optimization_sha256'),'refinement_sha256':model.get('refinement_sha256'),'input_payload_sha256':model.get('input_payload_sha256',{}),'predictions':records,'scope':'as-published candidate signals; outcomes not verified; no historical backfill'}
+    registry=[]
+    if model.get('consolidation'):
+        for p in records:
+            region,h=p['region'],p['horizon'];selected=model['consolidation']['registry'][region][h]
+            if selected!='V15.3b':continue # V15.3c already logged above
+            old=model[region].get('live_optimization',{}).get('risk',{})
+            if old:registry.append({**p,'model_version':selected,'target_kind':'period_state','prediction':old['prediction'],'score':old['score'],'state':old['state'],'evidence':old['evidence'],'evidence_qa':'NOT_TESTED','role_status':'COMPARATOR_ONLY' if region=='TW' else 'RESEARCH_ONLY'})
+    return {'schema_version':2 if model.get('consolidation') else 1,**({'registry_predictions':registry,'registry_policy':model['consolidation']['policy'],'consolidation_sha256':model['consolidation']['consolidation_sha256']} if model.get('consolidation') else {}),'generated':model['generated'],'patch':model['patch'],'policy':'V15.3c-frozen-01','model_sha256':model.get('model_sha256'),'runner_sha256':model.get('runner_sha256'),'optimization_sha256':model.get('optimization_sha256'),'refinement_sha256':model.get('refinement_sha256'),'input_payload_sha256':model.get('input_payload_sha256',{}),'predictions':records,'scope':'as-published candidate signals; outcomes not verified; no historical backfill'}
 def stage(site,archive,run):
     if not re.fullmatch(r'[0-9]+-[0-9]+',run):raise ValueError('invalid run id')
     data=site/'data';model=read(data/'model_validation.json');health=read(data/'health.json');qa=read(data/'qa.json')
@@ -43,16 +50,19 @@ def stage(site,archive,run):
     record={'run':run,'generated':model['generated'],'files':files,'ledger':ledger(model),'archive_scope':'pre-receipt published data; no secret or raw cache'}
     immutable(archive/'runs'/(run+'.json'),encoded(record));return record
 
-def receipt(site,run,status,commit=None):
+def receipt(site,run,status,commit=None,integrity=None):
     data=site/'data';h=read(data/'health.json');m=read(data/'model_validation.json');q=read(data/'qa.json')
-    info={'run':run,'status':status,'commit':commit,'branch':'macro-vintage-archive','point_in_time_ready':False,'note':'Verified storage is not verified forecasting; no independent matured outcome evaluation yet.'}
+    info={'run':run,'status':status,'commit':commit,'branch':'macro-vintage-archive','point_in_time_ready':False,'integrity':integrity,'note':'Verified storage is not verified forecasting; no independent matured outcome evaluation yet.'}
     h['archive_receipt']=info;m['archive']['receipt']=info;q['archive_receipt']=info
+    (data/'archive_receipt.json').write_bytes(encoded(info))
     for name,obj in [('health',h),('model_validation',m),('qa',q)]: (data/(name+'.json')).write_bytes(encoded(obj))
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('action',choices=['stage','receipt']);p.add_argument('--site',type=pathlib.Path,default=pathlib.Path('_site'));p.add_argument('--archive',type=pathlib.Path);p.add_argument('--run',required=True);p.add_argument('--status');p.add_argument('--commit');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('action',choices=['stage','receipt']);p.add_argument('--site',type=pathlib.Path,default=pathlib.Path('_site'));p.add_argument('--archive',type=pathlib.Path);p.add_argument('--run',required=True);p.add_argument('--status');p.add_argument('--commit');p.add_argument('--integrity-file',type=pathlib.Path);a=p.parse_args()
     if a.action=='stage':stage(a.site,a.archive,a.run)
     else:
         if a.status=='VERIFIED_REMOTE_COMMIT' and not re.fullmatch('[0-9a-f]{40}',a.commit or ''):raise ValueError('missing commit')
-        receipt(a.site,a.run,a.status,a.commit)
+        integrity=read(a.integrity_file) if a.integrity_file else None
+        if a.status=='VERIFIED_REMOTE_COMMIT' and (not integrity or integrity.get('status')!='PASS' or integrity.get('run')!=a.run):raise ValueError('missing verified archive integrity')
+        receipt(a.site,a.run,a.status,a.commit,integrity)
 if __name__=='__main__':main()

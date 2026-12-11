@@ -29,7 +29,7 @@ jobs:
       - name: Test engines (synthetic)
         run: |
           for f in test_*.js; do node "$f"; done
-          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive
+          python -m unittest test_reliability test_market_data test_vintage test_web test_prediction_archive test_model_consolidation
       - name: Collect approved sources and build static site
         env:
           MACRO_LONG_TERM_ARCHIVE: ${{ vars.MACRO_LONG_TERM_ARCHIVE }}
@@ -68,7 +68,13 @@ jobs:
             commit=$(git -C "$archive" rev-parse HEAD) || exit 1
             remote=$(git ls-remote --heads origin "refs/heads/$branch" | cut -f1) || exit 1
             [[ "$commit" == "$remote" ]] || exit 1
-            python prediction_archive.py receipt --run "$RUN_KEY" --status VERIFIED_REMOTE_COMMIT --commit "$commit" || exit 1
+            # Fetch the remote commit and verify its actual stored content, not just local staging.
+            git fetch origin "refs/heads/$branch" || exit 1
+            [[ "$(git rev-parse FETCH_HEAD)" == "$commit" ]] || exit 1
+            remote_tree="$RUNNER_TEMP/macro-vintage-verify"
+            git worktree add --detach "$remote_tree" "$commit" || exit 1
+            python archive_integrity.py --archive "$remote_tree" --run "$RUN_KEY" > "$RUNNER_TEMP/macro-integrity.json" || exit 1
+            python prediction_archive.py receipt --run "$RUN_KEY" --status VERIFIED_REMOTE_COMMIT --commit "$commit" --integrity-file "$RUNNER_TEMP/macro-integrity.json" || exit 1
           )
           if ! persist; then
             python prediction_archive.py receipt --run "$RUN_KEY" --status FAILED
